@@ -294,4 +294,341 @@ private fun LockScreen(onDemoUnlock: () -> Unit) {
         Spacer(Modifier.height(10.dp))
         Text("ورود نمایشی پرداخت یا اشتراک واقعی را فعال نمی‌کند.", color = Muted, fontSize = 11.sp)
     }
+}            if (showAdultDialog) {
+                AlertDialog(
+                    onDismissRequest = { showAdultDialog = false },
+                    containerColor = Panel,
+                    title = {
+                        Text("🔞 تأیید سن")
+                    },
+                    text = {
+                        Text(
+                            "این بخش فقط برای افراد بزرگسال و محتوای قانونی و مجاز است. آیا بالای ۱۸ سال هستید؟"
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                adultUnlocked = true
+                                selectedCategory = "+18"
+                                showAdultDialog = false
+                            }
+                        ) {
+                            Text("بله، بالای ۱۸ سال هستم")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = {
+                                adultUnlocked = false
+                                selectedCategory = "همه"
+                                showAdultDialog = false
+                            }
+                        ) {
+                            Text("خیر")
+                        }
+                    }
+                )
+            }
+
+            selectedCountry?.let { country ->
+                AlertDialog(
+                    onDismissRequest = {
+                        selectedCountry = null
+                    },
+                    containerColor = Panel,
+                    title = {
+                        Text("${country.flag} ${country.name}")
+                    },
+                    text = {
+                        Column {
+                            Text(
+                                "زبان: ${country.language}",
+                                color = Muted
+                            )
+
+                            Spacer(Modifier.height(12.dp))
+
+                            Text("شبکه‌های نمونه")
+
+                            listOf(
+                                "شبکه عمومی",
+                                "شبکه اخبار",
+                                "شبکه ورزشی",
+                                "شبکه فیلم و سریال",
+                                "شبکه موسیقی"
+                            ).forEach { channel ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "▶",
+                                        color = Gold
+                                    )
+
+                                    Spacer(Modifier.width(10.dp))
+
+                                    Text(channel)
+                                }
+                            }
+
+                            Spacer(Modifier.height(8.dp))
+
+                            Text(
+                                "این شبکه‌ها نمونه نمایشی هستند و لینک پخش واقعی هنوز متصل نشده است.",
+                                color = Muted,
+                                fontSize = 11.sp
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                selectedCountry = null
+                            }
+                        ) {
+                            Text("بستن")
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Header() {
+    Row(
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier
+                .size(48.dp)
+                .background(
+                    Brush.linearGradient(
+                        listOf(
+                            Color(0xFFE6FBFF),
+                            Crystal,
+                            Color(0xFF4AAED6)
+                        )
+                    ),
+                    RoundedCornerShape(14.dp)
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                "S",
+                color = Night,
+                fontSize = 28.sp,
+                fontWeight = FontWeight.Black
+            )
+        }
+
+        Spacer(Modifier.width(11.dp))
+
+        Column {
+            Text(
+                "SAFA TV",
+                color = Gold,
+                fontSize = 25.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+
+            Text(
+                "WORLD TELEVISION • AI",
+                color = Muted,
+                fontSize = 9.sp
+            )
+        }
+
+        Spacer(Modifier.weight(1f))
+
+        Text(
+            "PREMIUM",
+            color = Gold,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+@Composable
+private fun AiKeyCard(
+    apiKey: String,
+    onKeyChange: (String) -> Unit,
+    showKey: Boolean,
+    onShowKeyChange: (Boolean) -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = Panel
+        ),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(14.dp)
+        ) {
+            Text(
+                "تنظیمات هوش مصنوعی",
+                color = Gold,
+                fontWeight = FontWeight.Bold
+            )
+
+            Spacer(Modifier.height(8.dp))
+
+            OutlinedTextField(
+                value = apiKey,
+                onValueChange = onKeyChange,
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = {
+                    Text("کلید API شخصی")
+                },
+                visualTransformation = if (showKey)
+                    VisualTransformation.None
+                else
+                    PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(
+                        onClick = {
+                            onShowKeyChange(!showKey)
+                        }
+                    ) {
+                        Icon(
+                            if (showKey)
+                                Icons.Default.VisibilityOff
+                            else
+                                Icons.Default.Visibility,
+                            contentDescription = "نمایش کلید"
+                        )
+                    }
+                }
+            )
+
+            Spacer(Modifier.height(6.dp))
+
+            Text(
+                "کلید API خودت را وارد کن. فعلاً اتصال واقعی انجام نشده است.",
+                color = Muted,
+                fontSize = 11.sp
+            )
+        }
+    }
+}
+
+@Composable
+private fun AiStatusCard() {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = Panel
+        ),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                Icons.Default.Translate,
+                null,
+                tint = Gold
+            )
+
+            Spacer(Modifier.width(10.dp))
+
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "دوبله هوشمند فارسی",
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold
+                )
+
+                Text(
+                    "آماده اتصال به سرویس AI",
+                    color = Muted,
+                    fontSize = 11.sp
+                )
+            }
+
+            Surface(
+                color = Color(0xFF123D56),
+                shape = RoundedCornerShape(50)
+            ) {
+                Text(
+                    "AI",
+                    color = Color(0xFFB7F2FF),
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(
+                        horizontal = 12.dp,
+                        vertical = 6.dp
+                    )
+                )
+            }
+        }
+    }
+}
+@Composable
+private fun CountryCard(
+    country: Country,
+    onClick: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        colors = CardDefaults.cardColors(
+            containerColor = Panel
+        ),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Row(
+            Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier
+                    .size(42.dp)
+                    .background(
+                        Brush.linearGradient(
+                            listOf(
+                                Color(0xFF28618A),
+                                Color(0xFF102B49),
+                                Color(0xFF174A70)
+                            )
+                        ),
+                        RoundedCornerShape(12.dp)
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    country.flag,
+                    fontSize = 23.sp
+                )
+            }
+
+            Spacer(Modifier.width(9.dp))
+
+            Column(Modifier.weight(1f)) {
+                Text(
+                    country.name,
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp
+                )
+
+                Text(
+                    country.language,
+                    color = Muted,
+                    fontSize = 10.sp
+                )
+            }
+        }
+    }
 }
