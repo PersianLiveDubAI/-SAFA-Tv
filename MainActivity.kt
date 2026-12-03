@@ -260,18 +260,41 @@ color = Navy
 confirmButton = {
 TextButton(
 onClick = {
-selectedCountry = null
+selectedCountry?.let { country ->
+    AlertDialog(
+        onDismissRequest = {
+            selectedCountry = null
+        },
+        title = {
+            Text("${country.flag} ${country.name}")
+        },
+        text = {
+            Column {
+                country.channels.forEach { channel ->
+                    Text(
+                        text = "📺 $channel",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        color = Navy
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    selectedCountry = null
+                }
+            ) {
+                Text("بستن")
+            }
+        }
+    )
 }
-) {
-Text("بستن")
 }
 }
-)
-}
-}
-}
-}
-  @Composable
+}  @Composable
 fun Header() {
 Column(
 modifier = Modifier.fillMaxWidth(),
