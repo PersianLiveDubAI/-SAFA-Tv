@@ -13,33 +13,51 @@ from telegram.ext import (
 
 load_dotenv()
 
-# تنظیمات
 BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 ADMIN_TELEGRAM_ID = os.getenv("ADMIN_TELEGRAM_ID", "").strip()
-API_URL = os.getenv("API_URL", "http://127.0.0.1:8000").rstrip("/")
+ADMIN_API_KEY = os.getenv("ADMIN_API_KEY", "").strip()
+API_URL = os.getenv("API_URL", "").strip().rstrip("/")
 
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     level=logging.INFO,
 )
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("SAFA_TV")
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    message = (
+    await update.message.reply_text(
         "🌍 به ربات SAFA TV خوش آمدید!\n\n"
-        "برای دریافت راهنمایی اشتراک با مدیر تماس بگیرید.\n"
-        "مدیر برای ساخت کد اشتراک از دستور /issue استفاده می‌کند."
+        "برای فعال‌سازی اشتراک، کد خود را از مدیر دریافت کنید.\n"
+        "دستورات:\n"
+        "/start - شروع\n"
+        "/help - راهنما"
     )
-    await update.message.reply_text(message)
+
+
+async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(
+        "📺 راهنمای SAFA TV\n\n"
+        "برای دریافت کد اشتراک با مدیر تماس بگیرید.\n"
+        "مدیر می‌تواند با دستور /issue کد جدید بسازد."
+    )
 
 
 async def issue(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
 
-    # فقط مدیر اجازه ساخت کد دارد
-    if not ADMIN_TELEGRAM_ID or str(user.id) != ADMIN_TELEGRAM_ID:
-        await update.message.reply_text("⛔ شما اجازه انجام این کار را ندارید.")
+    if not user or not ADMIN_TELEGRAM_ID:
+        await update.message.reply_text("⛔ دسترسی مجاز نیست.")
+        return
+
+    if str(user.id) != ADMIN_TELEGRAM_ID:
+        await update.message.reply_text("⛔ فقط مدیر مجاز به ساخت اشتراک است.")
+        return
+
+    if not ADMIN_API_KEY or not API_URL:
+        await update.message.reply_text(
+            "⚠️ تنظیمات سرور کامل نیست. با مدیر فنی تماس بگیرید."
+        )
         return
 
     await update.message.reply_text("⏳ در حال ساخت کد اشتراک...")
@@ -48,57 +66,79 @@ async def issue(update: Update, context: ContextTypes.DEFAULT_TYPE):
         async with httpx.AsyncClient(timeout=20) as client:
             response = await client.post(
                 f"{API_URL}/admin/issue",
-                headers={"x-admin-key": ADMIN_TELEGRAM_ID},
+                headers={"x-admin-key": ADMIN_API_KEY},
                 json={"telegram_id": str(user.id)},
             )
 
         if response.status_code == 200:
             data = response.json()
-            code = data.get("code", "کد دریافت نشد")
+            code = data.get("code")
+
+            if not code:
+                await update.message.reply_text(
+                    "❌ سرور کد اشتراک معتبری برنگرداند."
+                )
+                return
+
             days = data.get("days", 30)
 
             await update.message.reply_text(
                 f"✅ کد اشتراک ساخته شد!\n\n"
-                f"🔐 کد: `{code}`\n"
-                f"📅 مدت اعتبار: {days} روز",
-                parse_mode="Markdown",
+                f"🔐 کد: {code}\n"
+                f"📅 اعتبار: {days} روز"
+            )
+        elif response.status_code == 403:
+            await update.message.reply_text(
+                "❌ دسترسی API رد شد. کلید مدیر را بررسی کنید."
             )
         else:
-            logger.error("API error: %s %s", response.status_code, response.text)
+            logger.error(
+                "API error: %s %s",
+                response.status_code,
+                response.text[:500],
+            )
             await update.message.reply_text(
-                f"❌ ساخت کد ناموفق بود. خطای API: {response.status_code}"
+                f"❌ ساخت اشتراک ناموفق بود. خطای سرور: {response.status_code}"
             )
 
     except httpx.RequestError:
-        logger.exception("Could not connect to API")
+        logger.exception("API connection failed")
         await update.message.reply_text(
-            "❌ ارتباط با سرور برقرار نشد. آدرس و وضعیت API را بررسی کن."
+            "❌ اتصال به سرور برقرار نشد. آدرس API را بررسی کنید."
         )
 
 
-async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "دستورهای ربات:\n"
-        "/start - شروع\n"
-        "/help - راهنما\n"
-        "/issue - ساخت کد اشتراک (فقط مدیر)"
+async def error_handler(
+    update: object,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    logger.error(
+        "Telegram bot error",
+        exc_info=context.error,
     )
 
 
 def main():
     if not BOT_TOKEN:
-        raise RuntimeError("متغیر TELEGRAM_BOT_TOKEN در تنظیمات وارد نشده است.")
+        raise RuntimeError("TELEGRAM_BOT_TOKEN تنظیم نشده است.")
 
     if not ADMIN_TELEGRAM_ID:
-        raise RuntimeError("متغیر ADMIN_TELEGRAM_ID در تنظیمات وارد نشده است.")
+        raise RuntimeError("ADMIN_TELEGRAM_ID تنظیم نشده است.")
+
+    if not ADMIN_API_KEY:
+        raise RuntimeError("ADMIN_API_KEY تنظیم نشده است.")
+
+    if not API_URL:
+        raise RuntimeError("API_URL تنظیم نشده است.")
 
     app = Application.builder().token(BOT_TOKEN).build()
 
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("help", help_command))
     app.add_handler(CommandHandler("issue", issue))
+    app.add_error_handler(error_handler)
 
-    logger.info("SAFA TV Telegram bot is starting...")
+    logger.info("SAFA TV bot is starting...")
     app.run_polling()
 
 
