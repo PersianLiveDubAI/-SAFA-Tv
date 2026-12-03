@@ -270,7 +270,8 @@ Text("بستن")
 }
 }
 }
-@Composable
+}
+  @Composable
 fun Header() {
 Column(
 modifier = Modifier.fillMaxWidth(),
