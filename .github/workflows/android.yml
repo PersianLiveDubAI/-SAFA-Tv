@@ -1,5 +1,4 @@
 
-
 name: Build SAFA TV APK
 
 on:
@@ -20,7 +19,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Java 17
+      - name: Set up Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -31,7 +30,6 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
           accept-android-sdk-licenses: true
-          log-accepted-android-sdk-licenses: false
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -42,10 +40,18 @@ jobs:
         run: |
           unzip -q SAFA_TV_Android_v0.4_Crystal_Blue.zip
 
-      - name: Verify project files
+      - name: Fix AndroidX configuration
+        run: |
+          printf '%s\n' \
+            'android.useAndroidX=true' \
+            'org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8' \
+            > SAFA_TV_Android_Starter/gradle.properties
+
+      - name: Verify project
         run: |
           test -f SAFA_TV_Android_Starter/settings.gradle.kts
           test -f SAFA_TV_Android_Starter/build.gradle.kts
+          test -f SAFA_TV_Android_Starter/gradle.properties
 
       - name: Build APK
         working-directory: SAFA_TV_Android_Starter
