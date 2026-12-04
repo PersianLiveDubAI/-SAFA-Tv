@@ -1,0 +1,37 @@
+name: Build SAFA TV Release APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Install Android SDK packages
+        run: yes | sdkmanager --licenses >/dev/null && sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Build release APK
+        run: gradle --no-daemon :app:assembleRelease
+      - name: Sign release APK for installation
+        run: |
+          PASS='SafaTvRelease2026!'
+          keytool -genkeypair -v -keystore safa-release.jks -storepass "$PASS" -keypass "$PASS" -alias safa -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=SAFA TV, OU=Android, O=SAFA, L=NA, S=NA, C=US'
+          APK=app/build/outputs/apk/release/app-release-unsigned.apk
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -f -p 4 "$APK" app-release-aligned.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks safa-release.jks --ks-pass pass:"$PASS" --key-pass pass:"$PASS" --out SAFA-TV-Release.apk app-release-aligned.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify SAFA-TV-Release.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SAFA-TV-Release-APK
+          path: SAFA-TV-Release.apk
+          retention-days: 30
