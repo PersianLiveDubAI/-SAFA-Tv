@@ -2,9 +2,11 @@ package com.safatv.app
 
 import android.net.Uri
 import android.os.Bundle
+import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -26,7 +28,6 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.io.File
-import android.util.Base64
 
 data class TVChannel(
     val name: String,
@@ -37,7 +38,9 @@ data class TVChannel(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { SafaTVApp() }
+        setContent {
+            SafaTVApp()
+        }
     }
 }
 
@@ -55,17 +58,19 @@ fun SafaTVApp() {
     var loading by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("آماده") }
 
+    val preferences = remember {
+        context.getSharedPreferences("safa", 0)
+    }
+
     var backend by remember {
         mutableStateOf(
-            context.getSharedPreferences("safa", 0)
-                .getString("backend", "https://YOUR-SERVER.com") ?: ""
+            preferences.getString("backend", "") ?: ""
         )
     }
 
     var apiKey by remember {
         mutableStateOf(
-            context.getSharedPreferences("safa", 0)
-                .getString("apikey", "") ?: ""
+            preferences.getString("apikey", "") ?: ""
         )
     }
 
@@ -101,9 +106,12 @@ fun SafaTVApp() {
 
     fun playChannel(channel: TVChannel) {
         try {
-            player.setMediaItem(MediaItem.fromUri(channel.url))
+            player.setMediaItem(
+                MediaItem.fromUri(channel.url)
+            )
             player.prepare()
             player.play()
+
             selectedChannel = channel.name
             message = "در حال پخش: ${channel.name}"
         } catch (e: Exception) {
@@ -111,36 +119,50 @@ fun SafaTVApp() {
         }
     }
 
-    suspend fun loadPlaylist(url: String, country: String) {
+    suspend fun loadPlaylist(
+        url: String,
+        country: String
+    ) {
         val result = withContext(Dispatchers.IO) {
-            val connection = URL(url).openConnection() as HttpURLConnection
+            val connection =
+                URL(url).openConnection() as HttpURLConnection
+
             connection.connectTimeout = 15000
             connection.readTimeout = 20000
+
             try {
-                connection.inputStream.bufferedReader().use { it.readText() }
+                connection.inputStream
+                    .bufferedReader()
+                    .use { it.readText() }
             } finally {
                 connection.disconnect()
             }
         }
-        parseM3U(result, country)
+
+        // اصلاح اول و دوم: دریافت و اتصال فهرست به صفحه
+        channels = parseM3U(result, country)
     }
 
     fun loadCountry(name: String, code: String) {
         scope.launch {
             loading = true
             message = "در حال دریافت شبکه‌ها..."
+
             try {
                 val url = if (code == "fas") {
                     "https://iptv-org.github.io/iptv/languages/fas.m3u"
                 } else {
                     "https://iptv-org.github.io/iptv/countries/$code.m3u"
                 }
+
                 loadPlaylist(url, name)
                 selectedCountry = name
-                message = "شبکه‌ها دریافت شدند"
+                message = "${channels.size} شبکه دریافت شد"
+
             } catch (e: Exception) {
-                message = "دریافت شبکه‌ها ناموفق بود؛ اینترنت را بررسی کن"
+                message = "دریافت شبکه‌ها ناموفق بود"
             }
+
             loading = false
         }
     }
@@ -148,48 +170,75 @@ fun SafaTVApp() {
     fun addCustomPlaylist() {
         scope.launch {
             loading = true
+
             try {
-                loadPlaylist(playlistUrl.trim(), "فهرست شخصی")
+                loadPlaylist(
+                    playlistUrl.trim(),
+                    "فهرست شخصی"
+                )
+
                 message = "فهرست اضافه شد"
                 playlistUrl = ""
+
             } catch (e: Exception) {
                 message = "لینک M3U معتبر یا در دسترس نیست"
             }
+
             loading = false
         }
     }
 
-    suspend fun callBackend(path: String, body: JSONObject): JSONObject {
+    suspend fun callBackend(
+        path: String,
+        body: JSONObject
+    ): JSONObject {
         return withContext(Dispatchers.IO) {
+
             val base = backend.trim().trimEnd('/')
-            require(base.startsWith("https://") || base.startsWith("http://")) {
-                "آدرس سرور را در تنظیمات وارد کن"
+
+            require(
+                base.startsWith("https://") ||
+                base.startsWith("http://")
+            ) {
+                "آدرس Backend را در تنظیمات وارد کن"
             }
 
             val connection =
-                URL("$base/$path").openConnection() as HttpURLConnection
+                URL("$base/$path")
+                    .openConnection() as HttpURLConnection
 
             connection.requestMethod = "POST"
             connection.connectTimeout = 20000
             connection.readTimeout = 60000
             connection.doOutput = true
-            connection.setRequestProperty("Content-Type", "application/json")
+
+            connection.setRequestProperty(
+                "Content-Type",
+                "application/json"
+            )
+
             connection.outputStream.use {
                 it.write(body.toString().toByteArray(Charsets.UTF_8))
             }
 
-            val stream = if (connection.responseCode in 200..299) {
+            val status = connection.responseCode
+
+            val stream = if (status in 200..299) {
                 connection.inputStream
             } else {
                 connection.errorStream
             }
 
-            val response = stream.bufferedReader().use { it.readText() }
+            val response = stream.bufferedReader().use {
+                it.readText()
+            }
+
             connection.disconnect()
 
-            if (connection.responseCode !in 200..299) {
+            if (status !in 200..299) {
                 throw Exception("خطای سرور: $response")
             }
+
             JSONObject(response)
         }
     }
@@ -203,8 +252,12 @@ fun SafaTVApp() {
                     .put("api_key", apiKey)
 
                 val result = callBackend("translate", body)
-                translatedText = result.optString("translation")
+
+                translatedText =
+                    result.optString("translation")
+
                 message = "ترجمه انجام شد"
+
             } catch (e: Exception) {
                 message = e.message ?: "خطا در ترجمه"
             }
@@ -214,23 +267,35 @@ fun SafaTVApp() {
     fun speakText() {
         scope.launch {
             try {
+                val text = translatedText.ifBlank { aiText }
+
                 val body = JSONObject()
-                    .put("text", translatedText.ifBlank { aiText })
+                    .put("text", text)
                     .put("api_key", apiKey)
 
                 val result = callBackend("speech", body)
+
                 val audio = Base64.decode(
                     result.getString("audio_base64"),
                     Base64.DEFAULT
                 )
 
-                val file = File(context.cacheDir, "safa_voice.mp3")
+                val file = File(
+                    context.cacheDir,
+                    "safa_voice.mp3"
+                )
+
                 file.writeBytes(audio)
 
-                player.setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
+                player.setMediaItem(
+                    MediaItem.fromUri(Uri.fromFile(file))
+                )
+
                 player.prepare()
                 player.play()
+
                 message = "صدای تولیدشده در حال پخش است"
+
             } catch (e: Exception) {
                 message = e.message ?: "خطا در تولید صدا"
             }
@@ -238,7 +303,9 @@ fun SafaTVApp() {
     }
 
     DisposableEffect(Unit) {
-        onDispose { player.release() }
+        onDispose {
+            player.release()
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -249,7 +316,9 @@ fun SafaTVApp() {
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text("SAFA TV | تلویزیون جهانی") }
+                    title = {
+                        Text("SAFA TV | تلویزیون جهانی")
+                    }
                 )
             }
         ) { padding ->
@@ -259,13 +328,21 @@ fun SafaTVApp() {
                     .padding(padding)
                     .fillMaxSize()
             ) {
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
-                    listOf("شبکه‌ها", "هوش مصنوعی", "تنظیمات").forEach {
-                        TextButton(onClick = { menu = it }) {
-                            Text(it)
+                    listOf(
+                        "شبکه‌ها",
+                        "هوش مصنوعی",
+                        "تنظیمات"
+                    ).forEach { item ->
+
+                        TextButton(
+                            onClick = { menu = item }
+                        ) {
+                            Text(item)
                         }
                     }
                 }
@@ -277,7 +354,9 @@ fun SafaTVApp() {
                 )
 
                 when (menu) {
+
                     "شبکه‌ها" -> {
+
                         AndroidView(
                             factory = {
                                 PlayerView(it).apply {
@@ -291,20 +370,28 @@ fun SafaTVApp() {
                         )
 
                         Text(
-                            text = "در حال پخش: $selectedChannel",
+                            "در حال پخش: $selectedChannel",
                             modifier = Modifier.padding(8.dp)
                         )
 
-                        Text("انتخاب کشور", modifier = Modifier.padding(8.dp))
+                        Text(
+                            "انتخاب کشور: $selectedCountry",
+                            modifier = Modifier.padding(8.dp)
+                        )
 
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
+                                .horizontalScroll(
+                                    rememberScrollState()
+                                )
                         ) {
                             countries.forEach { (name, code) ->
+
                                 TextButton(
-                                    onClick = { loadCountry(name, code) }
+                                    onClick = {
+                                        loadCountry(name, code)
+                                    }
                                 ) {
                                     Text(name)
                                 }
@@ -313,17 +400,24 @@ fun SafaTVApp() {
 
                         OutlinedTextField(
                             value = playlistUrl,
-                            onValueChange = { playlistUrl = it },
-                            label = { Text("لینک فهرست M3U") },
+                            onValueChange = {
+                                playlistUrl = it
+                            },
+                            label = {
+                                Text("لینک فهرست M3U")
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 8.dp)
                         )
 
                         Button(
-                            onClick = { addCustomPlaylist() },
+                            onClick = {
+                                addCustomPlaylist()
+                            },
                             modifier = Modifier.padding(8.dp),
-                            enabled = playlistUrl.isNotBlank() && !loading
+                            enabled = playlistUrl.isNotBlank() &&
+                                !loading
                         ) {
                             Text("افزودن فهرست شبکه‌ها")
                         }
@@ -334,53 +428,82 @@ fun SafaTVApp() {
                             )
                         }
 
-                        LazyColumn(modifier = Modifier.weight(1f)) {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f)
+                        ) {
                             items(channels) { channel ->
+
                                 ListItem(
-                                    headlineContent = { Text(channel.name) },
-                                    supportingContent = { Text(channel.country) },
+                                    headlineContent = {
+                                        Text(channel.name)
+                                    },
+                                    supportingContent = {
+                                        Text(channel.country)
+                                    },
                                     modifier = Modifier.clickable {
                                         playChannel(channel)
                                     }
                                 )
+
                                 HorizontalDivider()
                             }
                         }
                     }
 
                     "هوش مصنوعی" -> {
+
                         Column(
                             modifier = Modifier
-                                .verticalScroll(rememberScrollState())
+                                .verticalScroll(
+                                    rememberScrollState()
+                                )
                                 .padding(12.dp)
                         ) {
+
                             Text("موتور ترجمه و گفتار")
 
                             Row {
                                 FilterChip(
                                     selected = provider == "openai",
-                                    onClick = { provider = "openai" },
-                                    label = { Text("OpenAI") }
+                                    onClick = {
+                                        provider = "openai"
+                                    },
+                                    label = {
+                                        Text("OpenAI")
+                                    }
                                 )
+
                                 Spacer(Modifier.width(8.dp))
+
                                 FilterChip(
                                     selected = provider == "gemini",
-                                    onClick = { provider = "gemini" },
-                                    label = { Text("Gemini") }
+                                    onClick = {
+                                        provider = "gemini"
+                                    },
+                                    label = {
+                                        Text("Gemini")
+                                    }
                                 )
                             }
 
                             OutlinedTextField(
                                 value = aiText,
-                                onValueChange = { aiText = it },
-                                label = { Text("متن برای ترجمه یا گفتار") },
+                                onValueChange = {
+                                    aiText = it
+                                },
+                                label = {
+                                    Text("متن برای ترجمه یا گفتار")
+                                },
                                 modifier = Modifier.fillMaxWidth(),
                                 minLines = 3
                             )
 
                             Button(
-                                onClick = { translateText() },
-                                enabled = aiText.isNotBlank() && apiKey.isNotBlank()
+                                onClick = {
+                                    translateText()
+                                },
+                                enabled = aiText.isNotBlank() &&
+                                    apiKey.isNotBlank()
                             ) {
                                 Text("ترجمه به فارسی")
                             }
@@ -388,56 +511,74 @@ fun SafaTVApp() {
                             Text(translatedText)
 
                             Button(
-                                onClick = { speakText() },
-                                enabled = (translatedText.isNotBlank() ||
-                                    aiText.isNotBlank()) && apiKey.isNotBlank()
+                                onClick = {
+                                    speakText()
+                                },
+                                enabled = (
+                                    translatedText.isNotBlank() ||
+                                    aiText.isNotBlank()
+                                ) && apiKey.isNotBlank()
                             ) {
                                 Text("تولید و پخش گفتار")
                             }
 
                             Text(
-                                "دوبله زنده هنوز به اتصال ورودی صدای پلیر، " +
-                                    "تشخیص گفتار پیوسته و همگام‌سازی صدا نیاز دارد."
+                                "دوبله زنده هنوز نیازمند اتصال " +
+                                "ورودی صدای پلیر و تشخیص گفتار پیوسته است."
                             )
                         }
                     }
 
                     "تنظیمات" -> {
+
                         Column(
                             modifier = Modifier
-                                .verticalScroll(rememberScrollState())
+                                .verticalScroll(
+                                    rememberScrollState()
+                                )
                                 .padding(12.dp)
                         ) {
-                            Text("تنظیمات سرور و کلید هوش مصنوعی")
+
+                            Text("تنظیمات سرور و هوش مصنوعی")
 
                             OutlinedTextField(
                                 value = backend,
-                                onValueChange = { backend = it },
-                                label = { Text("آدرس Backend") },
+                                onValueChange = {
+                                    backend = it
+                                },
+                                label = {
+                                    Text("آدرس Backend")
+                                },
                                 modifier = Modifier.fillMaxWidth()
                             )
 
                             OutlinedTextField(
                                 value = apiKey,
-                                onValueChange = { apiKey = it },
-                                label = { Text("API Key") },
+                                onValueChange = {
+                                    apiKey = it
+                                },
+                                label = {
+                                    Text("API Key")
+                                },
                                 modifier = Modifier.fillMaxWidth()
                             )
 
-                            Button(onClick = {
-                                context.getSharedPreferences("safa", 0)
-                                    .edit()
-                                    .putString("backend", backend)
-                                    .putString("apikey", apiKey)
-                                    .apply()
-                                message = "تنظیمات ذخیره شد"
-                            }) {
+                            Button(
+                                onClick = {
+                                    preferences.edit()
+                                        .putString("backend", backend)
+                                        .putString("apikey", apiKey)
+                                        .apply()
+
+                                    message = "تنظیمات ذخیره شد"
+                                }
+                            ) {
                                 Text("ذخیره تنظیمات")
                             }
 
                             Text(
                                 "کلید API را محرمانه نگه دار. " +
-                                    "برای استفاده واقعی، ارتباط با سرور باید HTTPS باشد."
+                                "برای استفاده واقعی از HTTPS استفاده کن."
                             )
                         }
                     }
@@ -447,22 +588,37 @@ fun SafaTVApp() {
     }
 }
 
-fun parseM3U(content: String, country: String) {
+// اصلاح سوم: تابع کامل تبدیل M3U به فهرست شبکه‌ها
+fun parseM3U(
+    content: String,
+    country: String
+): List<TVChannel> {
+
     val parsed = mutableListOf<TVChannel>()
     var name = "بدون نام"
 
     content.lineSequence().forEach { line ->
+
         when {
             line.startsWith("#EXTINF", ignoreCase = true) -> {
-                name = line.substringAfterLast(",").trim()
+                name = line.substringAfterLast(",")
+                    .trim()
                     .ifBlank { "بدون نام" }
             }
 
-            line.startsWith("http://") || line.startsWith("https://") -> {
-                parsed.add(TVChannel(name, line.trim(), country))
+            line.startsWith("http://") ||
+            line.startsWith("https://") -> {
+
+                parsed.add(
+                    TVChannel(
+                        name = name,
+                        url = line.trim(),
+                        country = country
+                    )
+                )
             }
         }
     }
 
-    // تابع اصلی بارگذاری در نسخه بعدی فهرست را به state رابط متصل می‌کند.
+    return parsed
 }
