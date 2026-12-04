@@ -5,8 +5,7 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - 'SAFA_TV_Android_v0.4_Crystal_Blue.zip'
-      - '.github/workflows/android.yml'
+      - '**'
 
 permissions:
   contents: read
