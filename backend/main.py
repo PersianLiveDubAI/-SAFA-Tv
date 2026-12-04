@@ -165,4 +165,4 @@ async def transcribe(request: TranscribeRequest):
         raise HTTPException(
             502,
             "خطا در تبدیل گفتار به متن"
-            )
+        )
