@@ -36,8 +36,7 @@ jobs:
           gradle-version: '8.9'
 
       - name: Extract project
-        run: |
-          unzip -q SAFA_TV_Android_v0.4_Crystal_Blue.zip
+        run: unzip -q SAFA_TV_Android_v0.4_Crystal_Blue.zip
 
       - name: Fix AndroidX configuration
         run: |
