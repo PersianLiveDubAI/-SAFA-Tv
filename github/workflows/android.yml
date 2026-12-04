@@ -5,15 +5,17 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - 'SAFA_TV_Android_v0.4_Crystal_Blue.zip'
-      - '.github/workflows/android.yml'
+      - '**'
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Set up Java
@@ -23,10 +25,10 @@ jobs:
           java-version: '17'
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+          accept-android-sdk-licenses: true
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -34,14 +36,30 @@ jobs:
           gradle-version: '8.9'
 
       - name: Extract project
-        run: unzip -q SAFA_TV_Android_v0.4_Crystal_Blue.zip
+        run: |
+          unzip -q SAFA_TV_Android_v0.4_Crystal_Blue.zip
+
+      - name: Fix AndroidX configuration
+        run: |
+          printf '%s\n' \
+            'android.useAndroidX=true' \
+            'org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8' \
+            > SAFA_TV_Android_Starter/gradle.properties
+
+      - name: Verify project
+        run: |
+          test -f SAFA_TV_Android_Starter/settings.gradle.kts
+          test -f SAFA_TV_Android_Starter/build.gradle.kts
+          test -f SAFA_TV_Android_Starter/gradle.properties
 
       - name: Build APK
         working-directory: SAFA_TV_Android_Starter
-        run: gradle assembleDebug
+        run: gradle --no-daemon assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: SAFA-TV-APK
           path: SAFA_TV_Android_Starter/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
