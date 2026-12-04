@@ -30,6 +30,8 @@ import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
+import org.json.JSONArray
+import org.json.JSONObject
 
 data class TVChannel(val name: String, val url: String, val country: String)
 data class Country(val name: String, val code: String)
@@ -59,6 +61,9 @@ fun SafaScreen() {
     var showAi by remember { mutableStateOf(false) }
     var showM3u by remember { mutableStateOf(false) }
     var aiKey by remember { mutableStateOf("") }
+    var aiPrompt by remember { mutableStateOf("") }
+    var aiResponse by remember { mutableStateOf("") }
+    var aiBusy by remember { mutableStateOf(false) }
     var m3uUrl by remember { mutableStateOf("") }
     var spokenText by remember { mutableStateOf("") }
     val exoPlayer = remember { ExoPlayer.Builder(ctx).build() }
@@ -81,11 +86,14 @@ fun SafaScreen() {
             filtered = loaded; status = if (loaded.isEmpty()) "در این فهرست شبکه‌ای پیدا نشد." else "${loaded.size} شبکه دریافت شد. لینک‌ها ممکن است بسته به کشور یا مالک شبکه تغییر کنند."
         } catch (_: Exception) { status = "دریافت ناموفق بود؛ اینترنت یا فهرست را بررسی کنید." } finally { busy = false }
     }
-    LaunchedEffect(Unit) { load("https://iptv-org.github.io/iptv/languages/fas.m3u", "fas") }
+    LaunchedEffect(Unit) {
+        aiKey = readGeminiKey(ctx)
+        load("https://iptv-org.github.io/iptv/languages/fas.m3u", "fas")
+    }
     Column(Modifier.fillMaxSize().padding(12.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Column { Text("SAFA TV", style = MaterialTheme.typography.headlineLarge); Text("تلویزیون زنده • Crystal Blue") }
-            Row { Button(onClick = { showAi = true }) { Text("AI KEY") }; Spacer(Modifier.width(8.dp)); Button(onClick = { showM3u = true }) { Text("افزودن M3U") } }
+            Row { Button(onClick = { aiKey = readGeminiKey(ctx); showAi = true }) { Text("دستیار Gemini") }; Spacer(Modifier.width(8.dp)); Button(onClick = { showM3u = true }) { Text("افزودن M3U") } }
         }
         Spacer(Modifier.height(8.dp))
         AndroidView(Modifier.fillMaxWidth().height(220.dp), factory = { PlayerView(it).apply { player = exoPlayer; useController = true; resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT } }, update = { it.player = exoPlayer })
@@ -104,7 +112,61 @@ fun SafaScreen() {
             Button(onClick = { speak() }, enabled = spokenText.isNotBlank()) { Text("خواندن متن") }
         }
     }
-    if (showAi) AlertDialog(onDismissRequest = { showAi = false }, title = { Text("کلید هوش مصنوعی") }, text = { Column { Text("کلید شخصی خود را وارد کنید. این کلید فقط روی همین دستگاه ذخیره می‌شود."); OutlinedTextField(aiKey, { aiKey = it }, label = { Text("API Key") }, singleLine = true) } }, confirmButton = { TextButton(onClick = { try { val master = MasterKey.Builder(ctx).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(); val prefs = EncryptedSharedPreferences.create(ctx, "safa_secure", master, EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV, EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM); prefs.edit().putString("ai_key", aiKey.trim()).apply(); status = "کلید AI روی دستگاه ذخیره شد." } catch (_: Exception) { status = "ذخیره امن کلید ناموفق بود." }; showAi = false }) { Text("ذخیره") } }, dismissButton = { TextButton(onClick = { aiKey = ""; try { val master = MasterKey.Builder(ctx).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(); EncryptedSharedPreferences.create(ctx, "safa_secure", master, EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV, EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM).edit().remove("ai_key").apply() } catch (_: Exception) {}; showAi = false }) { Text("حذف کلید") } })
+    if (showAi) AlertDialog(
+        onDismissRequest = { showAi = false },
+        title = { Text("دستیار هوش مصنوعی Gemini") },
+        text = {
+            Column {
+                Text("کلید Google AI Studio را وارد و ذخیره کن. کلید فقط روی همین دستگاه نگهداری می‌شود.")
+                OutlinedTextField(aiKey, { aiKey = it }, label = { Text("Gemini API Key") }, singleLine = true)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = {
+                        try {
+                            val master = MasterKey.Builder(ctx).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
+                            EncryptedSharedPreferences.create(ctx, "safa_secure", master,
+                                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM)
+                                .edit().putString("ai_key", aiKey.trim()).apply()
+                            status = "کلید Gemini ذخیره شد."
+                        } catch (_: Exception) { status = "ذخیره امن کلید ناموفق بود." }
+                    }) { Text("ذخیره کلید") }
+                    TextButton(onClick = {
+                        aiKey = ""
+                        try {
+                            val master = MasterKey.Builder(ctx).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
+                            EncryptedSharedPreferences.create(ctx, "safa_secure", master,
+                                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM)
+                                .edit().remove("ai_key").apply()
+                            status = "کلید حذف شد."
+                        } catch (_: Exception) { status = "حذف کلید ناموفق بود." }
+                    }) { Text("حذف کلید") }
+                }
+                OutlinedTextField(
+                    value = aiPrompt, onValueChange = { aiPrompt = it },
+                    label = { Text("پیام یا متن برای ترجمه و کمک Gemini") },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 90.dp),
+                    minLines = 3
+                )
+                Button(
+                    onClick = {
+                        scope.launch {
+                            aiBusy = true; aiResponse = "در حال ارتباط با Gemini…"
+                            try {
+                                val key = aiKey.trim().ifBlank { readGeminiKey(ctx) }
+                                if (key.isBlank()) throw IllegalStateException("ابتدا API Key جمنای را وارد و ذخیره کن.")
+                                aiResponse = withContext(Dispatchers.IO) { geminiGenerateContent(key, aiPrompt) }
+                            } catch (e: Exception) {
+                                aiResponse = "خطا: ${e.message ?: "ارتباط با Gemini برقرار نشد"}"
+                            } finally { aiBusy = false }
+                        }
+                    }, enabled = !aiBusy && aiPrompt.isNotBlank()
+                ) { Text(if (aiBusy) "در حال پردازش…" else "ارسال به Gemini") }
+                if (aiResponse.isNotBlank()) Text(aiResponse, Modifier.fillMaxWidth().padding(top = 8.dp))
+            }
+        },
+        confirmButton = { TextButton(onClick = { showAi = false }) { Text("بستن") } }
+    )
     if (showM3u) AlertDialog(onDismissRequest = { showM3u = false }, title = { Text("افزودن فهرست IPTV") }, text = { OutlinedTextField(m3uUrl, { m3uUrl = it }, label = { Text("آدرس فایل M3U") }) }, confirmButton = { TextButton(onClick = { val url = m3uUrl.trim(); showM3u = false; if (url.startsWith("https://")) scope.launch { selectedCountry = Country("فهرست شخصی", "custom"); load(url, "custom") } else status = "فقط نشانی HTTPS معتبر وارد کنید." }) { Text("بارگذاری") } }, dismissButton = { TextButton(onClick = { showM3u = false }) { Text("انصراف") } })
 }
 
@@ -115,3 +177,44 @@ private fun parseM3u(text: String, country: String): List<TVChannel> {
 }
 
 private var ttsLanguage = false
+
+
+private fun readGeminiKey(context: android.content.Context): String {
+    return try {
+        val master = MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
+        EncryptedSharedPreferences.create(context, "safa_secure", master,
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM)
+            .getString("ai_key", "") ?: ""
+    } catch (_: Exception) { "" }
+}
+
+private fun geminiGenerateContent(apiKey: String, prompt: String): String {
+    val endpoint = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent")
+    val connection = endpoint.openConnection() as HttpURLConnection
+    connection.requestMethod = "POST"
+    connection.connectTimeout = 20000
+    connection.readTimeout = 60000
+    connection.doOutput = true
+    connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+    connection.setRequestProperty("x-goog-api-key", apiKey)
+    try {
+        val body = JSONObject().put("contents", JSONArray().put(
+            JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", prompt)))
+        )).toString()
+        connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        val code = connection.responseCode
+        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+        val responseText = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        if (code !in 200..299) {
+            val message = try { JSONObject(responseText).getJSONObject("error").optString("message", "HTTP $code") } catch (_: Exception) { "HTTP $code" }
+            throw IllegalStateException(message)
+        }
+        val root = JSONObject(responseText)
+        val candidates = root.optJSONArray("candidates") ?: throw IllegalStateException("پاسخی از Gemini دریافت نشد.")
+        val parts = candidates.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
+            ?: throw IllegalStateException("متن پاسخ Gemini خالی است.")
+        return (0 until parts.length()).mapNotNull { i -> parts.optJSONObject(i)?.optString("text") }
+            .filter { it.isNotBlank() }.joinToString("\n").ifBlank { "پاسخ متنی دریافت نشد." }
+    } finally { connection.disconnect() }
+}
