@@ -1,6 +1,4 @@
 fastapi
 uvicorn[standard]
-python-telegram-bot
-sqlalchemy
-psycopg[binary]
-python-dotenv
+openai
+google-genai
