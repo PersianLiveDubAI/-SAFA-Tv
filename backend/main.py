@@ -32,7 +32,7 @@ async def home():
 return {
 "service": "SAFA TV Global AI",
 "status": "online",
-"version": "0.6.0"
+"version": "0.7.0"
 }
 
 @app.get("/health")
@@ -44,9 +44,13 @@ async def translate(request: TranslateRequest):
 if not request.text.strip():
 raise HTTPException(400, "متن خالی است")
 
+if not request.api_key.strip():
+    raise HTTPException(400, "کلید API وارد نشده است")
+
 try:
     if request.provider == Provider.openai:
         client = AsyncOpenAI(api_key=request.api_key)
+
         result = await client.chat.completions.create(
             model="gpt-4o-mini",
             messages=[
@@ -54,30 +58,47 @@ try:
                     "role": "system",
                     "content": "متن ورودی را دقیق و روان به فارسی ترجمه کن."
                 },
-                {"role": "user", "content": request.text}
+                {
+                    "role": "user",
+                    "content": request.text
+                }
             ]
         )
+
         translated = result.choices[0].message.content
+
     else:
         client = genai.Client(api_key=request.api_key)
+
         result = await client.aio.models.generate_content(
             model="gemini-2.0-flash",
             contents="متن زیر را به فارسی ترجمه کن:\n" + request.text
         )
+
         translated = result.text
 
-    return {"success": True, "translation": translated}
+    return {
+        "success": True,
+        "translation": translated or ""
+    }
 
 except Exception:
-    raise HTTPException(502, "خطا در اتصال به سرویس ترجمه AI")
+    raise HTTPException(
+        502,
+        "خطا در اتصال به سرویس ترجمه AI"
+    )
 
 @app.post("/speech")
 async def speech(request: SpeechRequest):
 if not request.text.strip():
 raise HTTPException(400, "متن خالی است")
 
+if not request.api_key.strip():
+    raise HTTPException(400, "کلید API وارد نشده است")
+
 try:
     client = AsyncOpenAI(api_key=request.api_key)
+
     result = await client.audio.speech.create(
         model="tts-1",
         voice="nova",
@@ -94,12 +115,18 @@ try:
     }
 
 except Exception:
-    raise HTTPException(502, "خطا در تولید صدای فارسی")
+    raise HTTPException(
+        502,
+        "خطا در تولید صدای فارسی"
+    )
 
 @app.post("/transcribe")
 async def transcribe(request: TranscribeRequest):
 if not request.audio_base64:
 raise HTTPException(400, "فایل صوتی ارسال نشده است")
+
+if not request.api_key.strip():
+    raise HTTPException(400, "کلید API وارد نشده است")
 
 try:
     audio_data = base64.b64decode(
@@ -108,7 +135,10 @@ try:
     )
 
     if len(audio_data) > 20 * 1024 * 1024:
-        raise HTTPException(413, "حجم فایل صوتی بیش از حد مجاز است")
+        raise HTTPException(
+            413,
+            "حجم فایل صوتی بیش از حد مجاز است"
+        )
 
     client = AsyncOpenAI(api_key=request.api_key)
 
@@ -128,5 +158,9 @@ try:
 
 except HTTPException:
     raise
+
 except Exception:
-    raise HTTPException(502, "خطا در تبدیل گفتار به متن")
+    raise HTTPException(
+        502,
+        "خطا در تبدیل گفتار به متن"
+)
