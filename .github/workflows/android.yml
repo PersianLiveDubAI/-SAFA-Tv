@@ -1,4 +1,3 @@
-
 name: Build SAFA TV APK
 
 on:
@@ -49,16 +48,22 @@ jobs:
         run: |
           test -f SAFA_TV_Android_Starter/settings.gradle.kts
           test -f SAFA_TV_Android_Starter/build.gradle.kts
-          test -f SAFA_TV_Android_Starter/gradle.properties
 
       - name: Build APK
         working-directory: SAFA_TV_Android_Starter
         run: gradle --no-daemon assembleDebug
 
+      - name: Find APK
+        run: |
+          APK_PATH=$(find SAFA_TV_Android_Starter -type f -path '*/build/outputs/apk/*/*.apk' | head -n 1)
+          test -n "$APK_PATH"
+          mkdir -p output
+          cp "$APK_PATH" output/SAFA-TV.apk
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: SAFA-TV-APK
-          path: SAFA_TV_Android_Starter/app/build/outputs/apk/debug/app-debug.apk
+          path: output/SAFA-TV.apk
           if-no-files-found: error
           retention-days: 14
