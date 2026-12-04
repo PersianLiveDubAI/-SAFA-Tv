@@ -55,6 +55,7 @@ class MainActivity : ComponentActivity() {
 fun SafaTVApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+
     val player = remember {
         ExoPlayer.Builder(context).build()
     }
@@ -132,6 +133,7 @@ fun SafaTVApp() {
 
             connection.connectTimeout = 20000
             connection.readTimeout = 30000
+
             connection.setRequestProperty(
                 "User-Agent",
                 "SAFA-TV-Android"
@@ -197,7 +199,6 @@ fun SafaTVApp() {
         }
 
         val result = downloadText(url)
-
         val parsed = parseM3U(result, country)
 
         channels = parsed
@@ -279,9 +280,7 @@ fun SafaTVApp() {
 
             val base = backend.trim().trimEnd('/')
 
-            require(
-                base.startsWith("https://")
-            ) {
+            require(base.startsWith("https://")) {
                 "آدرس امن Backend را در تنظیمات وارد کن"
             }
 
@@ -478,14 +477,15 @@ fun SafaTVApp() {
                     "شبکه‌ها" -> {
 
                         AndroidView(
-                            factory = {
-                                PlayerView(it).apply {
-                                    player = this@SafaTVAppPlayer
+                            factory = { viewContext ->
+                                PlayerView(viewContext).also { view ->
+                                    view.player = player
+                                    view.useController = true
                                 }
                             },
-                            update = {
-                                it.player = player
-                                it.useController = true
+                            update = { view ->
+                                view.player = player
+                                view.useController = true
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
