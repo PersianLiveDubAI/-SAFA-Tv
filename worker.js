@@ -16,62 +16,47 @@ function json(data, status = 200) {
 
 function toBase64(bytes) {
   let binary = "";
-  const size = 8192;
-
-  for (let i = 0; i < bytes.length; i += size) {
+  for (let i = 0; i < bytes.length; i += 8192) {
     binary += String.fromCharCode(
-      ...bytes.subarray(i, i + size)
+      ...bytes.subarray(i, i + 8192)
     );
   }
-
   return btoa(binary);
 }
 
-// خواندن مشخصات از M3U
 function getAttribute(line, name) {
-  const key = name + '="';
-  const start = line.indexOf(key);
-
-  if (start === -1) return "";
-
-  const valueStart = start + key.length;
-  const end = line.indexOf('"', valueStart);
-
-  if (end === -1) return "";
-
-  return line.substring(valueStart, end);
+  const match = line.match(
+    new RegExp(name + '="([^"]*)"')
+  );
+  return match ? match[1] : "";
 }
 
-// دریافت شبکه‌ها
 async function getChannels(url) {
   const response = await fetch(url);
 
   if (!response.ok) {
     return json({
       status: "error",
-      error: "Channel list could not be loaded",
-      http_status: response.status
+      error: "Channel list unavailable"
     }, 502);
   }
 
-  const playlist = await response.text();
-  const lines = playlist.split("\n");
+  const lines = (await response.text()).split("\n");
   const channels = [];
-
   let current = null;
 
-  for (const rawLine of lines) {
-    const line = rawLine.trim();
+  for (const raw of lines) {
+    const line = raw.trim();
 
     if (line.startsWith("#EXTINF:")) {
       const comma = line.lastIndexOf(",");
 
       const name = comma >= 0
-        ? line.substring(comma + 1).trim()
-        : "Unknown channel";
+        ? line.slice(comma + 1).trim()
+        : "Unknown";
 
       current = {
-        name: name,
+        name,
         title: name,
         logo: getAttribute(line, "tvg-logo"),
         group: getAttribute(line, "group-title"),
@@ -83,12 +68,11 @@ async function getChannels(url) {
 
     } else if (
       current &&
-      line.length > 0 &&
+      line &&
       !line.startsWith("#")
     ) {
       current.url = line;
       current.streamUrl = line;
-
       channels.push(current);
       current = null;
     }
@@ -97,72 +81,44 @@ async function getChannels(url) {
   return json({
     status: "ok",
     count: channels.length,
-    channels: channels
+    channels
   });
 }
 
-// ترجمه متن با Gemini یا OpenAI
-async function translate(data) {
+// Gemini translation
+async function translate(data, env) {
   const text = data.text;
-  const provider = data.provider || "gemini";
-  const apiKey = data.api_key;
 
-  if (!text || !apiKey) {
-    return json({
-      error: "text and api_key are required"
-    }, 400);
+  const apiKey =
+    data.api_key ||
+    env.GEMINI_API_KEY;
+
+  if (!text) {
+    return json({ error: "Text is required" }, 400);
   }
 
-  const prompt =
-    "Translate the following speech into fluent Persian. Return only the translation:\n\n" +
-    text;
-
-  if (provider === "gemini") {
-    const response = await fetch(
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=" +
-      encodeURIComponent(apiKey),
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          contents: [{
-            parts: [{
-              text: prompt
-            }]
-          }]
-        })
-      }
-    );
-
-    const result = await response.json();
-
-    if (!response.ok) {
-      return json({
-        error: result.error?.message || "Gemini error"
-      }, 502);
-    }
-
+  if (!apiKey) {
     return json({
-      translation:
-        result.candidates?.[0]?.content?.parts?.[0]?.text || ""
-    });
+      error: "Gemini API key is not configured"
+    }, 500);
   }
 
   const response = await fetch(
-    "https://api.openai.com/v1/chat/completions",
+    "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=" +
+    encodeURIComponent(apiKey),
     {
       method: "POST",
       headers: {
-        "Authorization": "Bearer " + apiKey,
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
-        model: "gpt-4o-mini",
-        messages: [{
-          role: "user",
-          content: prompt
+        contents: [{
+          parts: [{
+            text:
+              "Translate this speech into natural Persian. " +
+              "Return only the Persian translation:\n\n" +
+              text
+          }]
         }]
       })
     }
@@ -172,24 +128,34 @@ async function translate(data) {
 
   if (!response.ok) {
     return json({
-      error: result.error?.message || "OpenAI error"
+      error: result.error?.message || "Gemini error"
     }, 502);
   }
 
+  const translation =
+    result.candidates?.[0]?.content?.parts
+      ?.map(p => p.text || "")
+      .join("") || "";
+
   return json({
-    translation:
-      result.choices?.[0]?.message?.content || ""
+    status: "ok",
+    provider: "gemini",
+    translation
   });
 }
 
-// تبدیل متن به صدای فارسی
-async function speech(data) {
+// Speech generation - requires OpenAI key
+async function speech(data, env) {
   const text = data.text;
-  const apiKey = data.api_key;
+  const apiKey = data.api_key || env.OPENAI_API_KEY;
 
-  if (!text || !apiKey) {
+  if (!text) {
+    return json({ error: "Text is required" }, 400);
+  }
+
+  if (!apiKey) {
     return json({
-      error: "text and api_key are required"
+      error: "Speech requires an OpenAI API key"
     }, 400);
   }
 
@@ -219,41 +185,40 @@ async function speech(data) {
   const audio = await response.arrayBuffer();
 
   return json({
-    audio_base64: toBase64(new Uint8Array(audio))
+    status: "ok",
+    format: "mp3",
+    audio_base64: toBase64(
+      new Uint8Array(audio)
+    )
   });
 }
 
-// تبدیل صدا به متن
-async function transcribe(data) {
-  const audioBase64 = data.audio_base64;
-  const apiKey = data.api_key;
-  const language = data.language || "fa";
+// Speech transcription
+async function transcribe(data, env) {
+  const apiKey = data.api_key || env.OPENAI_API_KEY;
 
-  if (!audioBase64 || !apiKey) {
+  if (!data.audio_base64 || !apiKey) {
     return json({
-      error: "audio_base64 and api_key are required"
+      error: "audio_base64 and OpenAI API key required"
     }, 400);
   }
 
-  const binary = atob(audioBase64);
-  const bytes = new Uint8Array(binary.length);
-
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
+  const binary = atob(data.audio_base64);
+  const bytes = Uint8Array.from(
+    binary,
+    c => c.charCodeAt(0)
+  );
 
   const form = new FormData();
 
   form.append(
     "file",
-    new Blob([bytes], {
-      type: "audio/mpeg"
-    }),
+    new Blob([bytes], { type: "audio/mpeg" }),
     "audio.mp3"
   );
 
   form.append("model", "whisper-1");
-  form.append("language", language);
+  form.append("language", data.language || "fa");
 
   const response = await fetch(
     "https://api.openai.com/v1/audio/transcriptions",
@@ -275,31 +240,26 @@ async function transcribe(data) {
   }
 
   return json({
+    status: "ok",
     text: result.text || "",
     transcription: result.text || ""
   });
 }
 
-// مسیرهای اصلی SAFA TV
 export default {
-  async fetch(request) {
+  async fetch(request, env) {
     if (request.method === "OPTIONS") {
-      return new Response(null, {
-        headers: cors
-      });
+      return new Response(null, { headers: cors });
     }
 
     const url = new URL(request.url);
 
     try {
-      if (
-        request.method === "GET" &&
-        url.pathname === "/"
-      ) {
+      if (request.method === "GET" && url.pathname === "/") {
         return json({
           name: "SAFA TV Backend",
           status: "online",
-          version: "1.0.1"
+          version: "1.0.2"
         });
       }
 
@@ -307,12 +267,9 @@ export default {
         request.method === "GET" &&
         url.pathname === "/health"
       ) {
-        return json({
-          status: "ok"
-        });
+        return json({ status: "ok" });
       }
 
-      // فهرست شبکه‌های فارسی یا کشورهای مختلف
       if (
         request.method === "GET" &&
         url.pathname === "/channels"
@@ -321,22 +278,12 @@ export default {
           url.searchParams.get("country") || ""
         ).toLowerCase();
 
-        let playlistUrl =
-          "https://iptv-org.github.io/iptv/languages/fas.m3u";
+        const playlist =
+          /^[a-z]{2}$/.test(country)
+            ? `https://iptv-org.github.io/iptv/countries/${country}.m3u`
+            : "https://iptv-org.github.io/iptv/languages/fas.m3u";
 
-        const validCountry =
-          country.length === 2 &&
-          country >= "aa" &&
-          country <= "zz";
-
-        if (validCountry) {
-          playlistUrl =
-            "https://iptv-org.github.io/iptv/countries/" +
-            country +
-            ".m3u";
-        }
-
-        return await getChannels(playlistUrl);
+        return await getChannels(playlist);
       }
 
       if (request.method !== "POST") {
@@ -345,23 +292,27 @@ export default {
         }, 405);
       }
 
-      const data = await request.json();
+      let data;
+
+      try {
+        data = await request.json();
+      } catch {
+        return json({ error: "Invalid JSON" }, 400);
+      }
 
       if (url.pathname === "/translate") {
-        return await translate(data);
+        return await translate(data, env);
       }
 
       if (url.pathname === "/speech") {
-        return await speech(data);
+        return await speech(data, env);
       }
 
       if (url.pathname === "/transcribe") {
-        return await transcribe(data);
+        return await transcribe(data, env);
       }
 
-      return json({
-        error: "Not found"
-      }, 404);
+      return json({ error: "Not found" }, 404);
 
     } catch (error) {
       return json({
