@@ -4,9 +4,11 @@ const cors = {
 "Access-Control-Allow-Headers": "Content-Type, Authorization"
 };
 
-function json(data, status = 200) {
+const IPTV_BASE = "https://iptv-org.github.io/iptv";
+
+function json(data, status) {
 return new Response(JSON.stringify(data), {
-status,
+status: status || 200,
 headers: {
 ...cors,
 "Content-Type": "application/json; charset=utf-8"
@@ -22,21 +24,21 @@ binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
 return btoa(binary);
 }
 
-/* ---------------- CHANNELS ---------------- */
-
-const IPTV_BASE = "https://iptv-org.github.io/iptv";
-
-function validCode(value) {
-return /^[a-z0-9-]{2,20}$/i.test(value || "");
-}
+/* ---------------- CHANNEL PLAYLIST ---------------- */
 
 function parseM3U(content) {
 const lines = content.split(/\r?\n/);
 const channels = [];
 let info = null;
 
-for (const rawLine of lines) {
-const line = rawLine.trim();
+function attribute(line, name) {
+const escaped = name.replace(/[.+?^${}()|[]\]/g, "\$&");
+const match = line.match(new RegExp(escaped + '="([^"])"', "i"));
+return match ? match[1] : "";
+}
+
+for (const raw of lines) {
+const line = raw.trim();
 
 if (!line) continue;
 
@@ -54,23 +56,16 @@ if (!/^https?:\/\//i.test(line)) {
 
 if (!info) continue;
 
-const getAttribute = (name) => {
-  const match = info.match(
-    new RegExp(name + '="([^"]*)"', "i")
-  );
-  return match ? match[1] : "";
-};
-
 const comma = info.lastIndexOf(",");
 const name = comma >= 0
   ? info.substring(comma + 1).trim()
-  : "Unknown channel";
+  : "Unknown";
 
 channels.push({
-  id: getAttribute("tvg-id"),
-  name,
-  logo: getAttribute("tvg-logo"),
-  category: getAttribute("group-title"),
+  id: attribute(info, "tvg-id"),
+  name: name,
+  logo: attribute(info, "tvg-logo"),
+  category: attribute(info, "group-title"),
   url: line,
   source: "iptv-org"
 });
@@ -87,7 +82,7 @@ return channels;
 async function getChannels(request, env) {
 const url = new URL(request.url);
 
-// Optional manually configured channel list
+// Custom channel list
 if (url.searchParams.get("custom") === "1" && env.CHANNELS_JSON) {
 try {
 const channels = JSON.parse(env.CHANNELS_JSON);
@@ -100,16 +95,13 @@ const channels = JSON.parse(env.CHANNELS_JSON);
     status: "ok",
     source: "custom",
     total: channels.length,
-    channels
+    channels: channels
   });
-} catch {
+} catch (error) {
   return json({ error: "Invalid CHANNELS_JSON" }, 500);
 }
 
 }
-
-let playlistUrl;
-let source;
 
 const country = url.searchParams.get("country");
 const language = url.searchParams.get("language");
@@ -117,45 +109,47 @@ const region = url.searchParams.get("region");
 const category = url.searchParams.get("category");
 const all = url.searchParams.get("all");
 
+let playlistUrl = "";
+let source = "";
+
 if (country) {
-if (!validCode(country)) {
+if (!/^[a-z0-9-]{2,20}$/i.test(country)) {
 return json({ error: "Invalid country code" }, 400);
 }
 
-playlistUrl = `${IPTV_BASE}/countries/${country.toLowerCase()}.m3u`;
+playlistUrl = IPTV_BASE + "/countries/" + country.toLowerCase() + ".m3u";
 source = "country:" + country.toLowerCase();
 
 } else if (language) {
-if (!validCode(language)) {
+if (!/^[a-z0-9-]{2,20}$/i.test(language)) {
 return json({ error: "Invalid language code" }, 400);
 }
 
-playlistUrl = `${IPTV_BASE}/languages/${language.toLowerCase()}.m3u`;
+playlistUrl = IPTV_BASE + "/languages/" + language.toLowerCase() + ".m3u";
 source = "language:" + language.toLowerCase();
 
 } else if (region) {
-if (!validCode(region)) {
+if (!/^[a-z0-9-]{2,20}$/i.test(region)) {
 return json({ error: "Invalid region code" }, 400);
 }
 
-playlistUrl = `${IPTV_BASE}/regions/${region.toLowerCase()}.m3u`;
+playlistUrl = IPTV_BASE + "/regions/" + region.toLowerCase() + ".m3u";
 source = "region:" + region.toLowerCase();
 
 } else if (category) {
-if (!validCode(category)) {
+if (!/^[a-z0-9-]{2,20}$/i.test(category)) {
 return json({ error: "Invalid category" }, 400);
 }
 
-playlistUrl = `${IPTV_BASE}/categories/${category.toLowerCase()}.m3u`;
+playlistUrl = IPTV_BASE + "/categories/" + category.toLowerCase() + ".m3u";
 source = "category:" + category.toLowerCase();
 
 } else if (all === "1") {
-playlistUrl = "${IPTV_BASE}/index.m3u";
+playlistUrl = IPTV_BASE + "/index.m3u";
 source = "all";
 
 } else {
-// Default: Persian language channels
-playlistUrl = "${IPTV_BASE}/languages/fas.m3u";
+playlistUrl = IPTV_BASE + "/languages/fas.m3u";
 source = "language:fas";
 }
 
@@ -174,14 +168,18 @@ if (!response.ok) {
   return json({
     error: "Channel playlist is unavailable",
     upstream_status: response.status,
-    source
+    source: source,
+    playlist: playlistUrl
   }, 502);
 }
 
 const content = await response.text();
 
-if (!content.startsWith("#EXTM3U")) {
-  return json({ error: "Invalid playlist format" }, 502);
+if (!content.trim().startsWith("#EXTM3U")) {
+  return json({
+    error: "Invalid playlist format",
+    source: source
+  }, 502);
 }
 
 const channels = parseM3U(content);
@@ -195,7 +193,7 @@ const result = channels.slice(0, limit);
 
 return json({
   status: "ok",
-  source,
+  source: source,
   total: channels.length,
   returned: result.length,
   channels: result
@@ -212,17 +210,12 @@ details: error.message
 /* ---------------- TRANSLATION ---------------- */
 
 async function translate(data) {
-const {
-text,
-provider = "openai",
-openai_api_key,
-gemini_api_key,
-api_key
-} = data;
+const text = data.text;
+const provider = data.provider || "openai";
 
 const key = provider === "gemini"
-? (gemini_api_key || api_key)
-: (openai_api_key || api_key);
+? (data.gemini_api_key || data.api_key)
+: (data.openai_api_key || data.api_key);
 
 if (!text || !key) {
 return json({ error: "Text or API key is missing" }, 400);
@@ -234,13 +227,13 @@ const response = await fetch(
 encodeURIComponent(key),
 {
 method: "POST",
-headers: { "Content-Type": "application/json" },
+headers: {
+"Content-Type": "application/json"
+},
 body: JSON.stringify({
 contents: [{
 parts: [{
-text:
-"Translate into fluent natural Persian. Return only translation:\n\n" +
-text
+text: "Translate into fluent natural Persian. Return only translation:\n\n" + text
 }]
 }]
 })
@@ -251,13 +244,20 @@ const result = await response.json();
 
 if (!response.ok) {
   return json({
-    error: result.error?.message || "Gemini error"
+    error: result.error && result.error.message
+      ? result.error.message
+      : "Gemini error"
   }, 502);
 }
 
 return json({
   translation:
-    result.candidates?.[0]?.content?.parts?.[0]?.text || ""
+    result.candidates &&
+    result.candidates[0] &&
+    result.candidates[0].content &&
+    result.candidates[0].content.parts
+      ? result.candidates[0].content.parts[0].text || ""
+      : ""
 });
 
 }
@@ -278,9 +278,7 @@ body: JSON.stringify({
 model: "gpt-4o-mini",
 messages: [{
 role: "user",
-content:
-"Translate into fluent natural Persian. Return only translation:\n\n" +
-text
+content: "Translate into fluent natural Persian. Return only translation:\n\n" + text
 }]
 })
 }
@@ -290,12 +288,19 @@ const result = await response.json();
 
 if (!response.ok) {
 return json({
-error: result.error?.message || "OpenAI error"
+error: result.error && result.error.message
+? result.error.message
+: "OpenAI error"
 }, 502);
 }
 
 return json({
-translation: result.choices?.[0]?.message?.content || ""
+translation:
+result.choices &&
+result.choices[0] &&
+result.choices[0].message
+? result.choices[0].message.content || ""
+: ""
 });
 }
 
@@ -327,7 +332,9 @@ response_format: "mp3"
 );
 
 if (!response.ok) {
-return json({ error: await response.text() }, 502);
+return json({
+error: await response.text()
+}, 502);
 }
 
 const audio = await response.arrayBuffer();
@@ -352,7 +359,7 @@ let binary;
 
 try {
 binary = atob(audioBase64);
-} catch {
+} catch (error) {
 return json({ error: "Invalid audio_base64" }, 400);
 }
 
@@ -390,7 +397,9 @@ const result = await response.json();
 
 if (!response.ok) {
 return json({
-error: result.error?.message || "Transcription error"
+error: result.error && result.error.message
+? result.error.message
+: "Transcription error"
 }, 502);
 }
 
