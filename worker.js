@@ -16,8 +16,10 @@ function response(data, status = 200) {
   });
 }
 
+// دریافت فهرست شبکه‌ها
 async function getChannels(code = "fas", type = "languages") {
   const allowedTypes = ["languages", "countries"];
+
   if (!allowedTypes.includes(type)) {
     throw new Error("Invalid channel list type");
   }
@@ -26,9 +28,11 @@ async function getChannels(code = "fas", type = "languages") {
     throw new Error("Invalid country or language code");
   }
 
-  const url = `https://iptv-org.github.io/iptv/${type}/${code.toLowerCase()}.m3u`;
+  const url =
+    `https://iptv-org.github.io/iptv/${type}/${code.toLowerCase()}.m3u`;
 
   const result = await fetch(url);
+
   if (!result.ok) {
     throw new Error("Channel playlist not available");
   }
@@ -37,7 +41,7 @@ async function getChannels(code = "fas", type = "languages") {
   const channels = [];
   let current = null;
 
-  for (const line of playlist.split("\n")) {
+  for (const line of playlist.split(/\r?\n/)) {
     const item = line.trim();
 
     if (item.startsWith("#EXTINF:")) {
@@ -61,16 +65,19 @@ async function getChannels(code = "fas", type = "languages") {
   return channels;
 }
 
+// ترجمه با Google Gemini
 async function translate(data, env) {
   const text = data.text;
   const apiKey = data.api_key || env.GEMINI_API_KEY;
 
-  if (!text) {
+  if (!text || typeof text !== "string") {
     return response({ error: "Text is required" }, 400);
   }
 
   if (!apiKey) {
-    return response({ error: "Gemini API key is not configured" }, 500);
+    return response({
+      error: "Gemini API key is not configured"
+    }, 500);
   }
 
   const target = data.target_language || "Persian";
@@ -89,24 +96,35 @@ async function translate(data, env) {
         "x-goog-api-key": apiKey
       },
       body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }]
+        contents: [
+          {
+            parts: [{ text: prompt }]
+          }
+        ]
       })
     }
   );
 
-  const dataResult = await result.json();
+  const resultData = await result.json();
 
   if (!result.ok) {
     return response({
       error: "Gemini translation failed",
-      details: dataResult
-    }, result.status);
+      details: resultData
+    }, 502);
   }
 
   const translated =
-    dataResult.candidates?.[0]?.content?.parts
+    resultData.candidates?.[0]?.content?.parts
       ?.map(part => part.text || "")
       .join("") || "";
+
+  if (!translated) {
+    return response({
+      error: "Gemini returned an empty translation",
+      details: resultData
+    }, 502);
+  }
 
   return response({
     success: true,
@@ -115,54 +133,5 @@ async function translate(data, env) {
   });
 }
 
-async function speech(data, env) {
-  const apiKey = data.api_key || env.OPENAI_API_KEY;
-
-  if (!data.text) {
-    return response({ error: "Text is required" }, 400);
-  }
-
-  if (!apiKey) {
-    return response({
-      error: "OpenAI API key is required for speech"
-    }, 500);
-  }
-
-  const result = await fetch(
-    "https://api.openai.com/v1/audio/speech",
-    {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${apiKey}`,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        model: "tts-1",
-        voice: data.voice || "alloy",
-        input: data.text,
-        response_format: "mp3"
-      })
-    }
-  );
-
-  if (!result.ok) {
-    return response({
-      error: "Speech generation failed",
-      details: await result.text()
-    }, result.status);
-  }
-
-  return new Response(result.body, {
-    headers: {
-      ...cors,
-      "Content-Type": "audio/mpeg"
-    }
-  });
-}
-
-async function transcribe(request, env) {
-  const apiKey = env.OPENAI_API_KEY;
-
-  if (!apiKey) {
-    return response({
-      error: "Open
+// تبدیل متن به گفتار با OpenAI
+async function speech(data,
