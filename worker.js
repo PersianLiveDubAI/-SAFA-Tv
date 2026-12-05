@@ -56,11 +56,7 @@ async function translate(data, env) {
         "x-goog-api-key": apiKey,
       },
       body: JSON.stringify({
-        contents: [
-          {
-            parts: [{ text: prompt }],
-          },
-        ],
+        contents: [{ parts: [{ text: prompt }] }],
       }),
     }
   );
@@ -120,10 +116,9 @@ async function speech(data, env) {
   );
 
   if (!response.ok) {
-    const error = await response.text();
     return json({
       error: "خطا در تولید صدا",
-      details: error,
+      details: await response.text(),
     }, response.status);
   }
 
@@ -140,7 +135,9 @@ async function transcribe(data, env) {
   const apiKey = data.api_key || env.OPENAI_API_KEY;
 
   if (!apiKey) {
-    return json({ error: "کلید OPENAI_API_KEY تنظیم نشده است" }, 401);
+    return json({
+      error: "کلید OPENAI_API_KEY تنظیم نشده است",
+    }, 401);
   }
 
   if (!data.audio_base64) {
@@ -155,11 +152,15 @@ async function transcribe(data, env) {
   }
 
   const form = new FormData();
+
   form.append(
     "file",
-    new Blob([bytes], { type: data.mime_type || "audio/mpeg" }),
+    new Blob([bytes], {
+      type: data.mime_type || "audio/mpeg",
+    }),
     data.filename || "audio.mp3"
   );
+
   form.append("model", "whisper-1");
   form.append("language", data.language || "fa");
 
@@ -213,9 +214,7 @@ async function getChannels(url) {
     }, response.status);
   }
 
-  const playlist = await response.text();
-
-  return new Response(playlist, {
+  return new Response(await response.text(), {
     headers: {
       ...cors,
       "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
@@ -242,10 +241,7 @@ export default {
       }
 
       if (request.method === "GET" && path === "/health") {
-        return json({
-          status: "ok",
-          version: VERSION,
-        });
+        return json({ status: "ok", version: VERSION });
       }
 
       if (request.method === "GET" && path === "/channels") {
