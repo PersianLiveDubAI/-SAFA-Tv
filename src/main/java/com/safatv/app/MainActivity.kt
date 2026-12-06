@@ -381,7 +381,7 @@ private fun SafaScreen() {
                         AndroidView(
                             factory = { viewContext ->
                                 PlayerView(viewContext).apply {
-                                    player = exoPlayer
+                                    this.player = player
                                     useController = true
                                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                                 }
