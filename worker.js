@@ -4,6 +4,9 @@ const CORS = {
   "Access-Control-Allow-Headers": "Content-Type, Authorization"
 };
 
+const TEXT_MODEL = "gemini-3.5-flash-lite";
+const SPEECH_MODEL = "gemini-3.8-flash-tts";
+
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
@@ -27,14 +30,12 @@ function decodeBase64(value) {
 
 function encodeBase64(bytes) {
   let binary = "";
-  const chunkSize = 0x8000;
+  const size = 0x8000;
 
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    const chunk = bytes.subarray(
-      i,
-      Math.min(i + chunkSize, bytes.length)
+  for (let i = 0; i < bytes.length; i += size) {
+    binary += String.fromCharCode(
+      ...bytes.subarray(i, Math.min(i + size, bytes.length))
     );
-    binary += String.fromCharCode(...chunk);
   }
 
   return btoa(binary);
@@ -102,7 +103,7 @@ function getText(result) {
 }
 
 async function translateText(text, key) {
-  const result = await gemini("gemini-2.5-flash", key, {
+  const result = await gemini(TEXT_MODEL, key, {
     contents: [{
       parts: [{
         text:
@@ -125,7 +126,7 @@ async function translateText(text, key) {
 }
 
 async function transcribeAudio(audio, mimeType, key) {
-  const result = await gemini("gemini-2.5-flash", key, {
+  const result = await gemini(TEXT_MODEL, key, {
     contents: [{
       parts: [
         {
@@ -153,28 +154,24 @@ async function transcribeAudio(audio, mimeType, key) {
 }
 
 async function makeSpeech(text, key) {
-  const result = await gemini(
-    "gemini-2.5-flash-preview-tts",
-    key,
-    {
-      contents: [{
-        parts: [{
-          text: "Say the following in Persian:\n" + text
-        }]
-      }],
-      generationConfig: {
-        responseModalities: ["AUDIO"],
-        speechConfig: {
-          languageCode: "fa-IR",
-          voiceConfig: {
-            prebuiltVoiceConfig: {
-              voiceName: "Kore"
-            }
+  const result = await gemini(SPEECH_MODEL, key, {
+    contents: [{
+      parts: [{
+        text: "Say the following in Persian:\n" + text
+      }]
+    }],
+    generationConfig: {
+      responseModalities: ["AUDIO"],
+      speechConfig: {
+        languageCode: "fa-IR",
+        voiceConfig: {
+          prebuiltVoiceConfig: {
+            voiceName: "Kore"
           }
         }
       }
     }
-  );
+  });
 
   const parts = result.candidates?.[0]?.content?.parts || [];
   const audioPart = parts.find(p => p.inlineData?.data);
@@ -185,7 +182,6 @@ async function makeSpeech(text, key) {
 
   const pcm = decodeBase64(audioPart.inlineData.data);
 
-  // خروجی PCM شانزده‌بیتی Gemini به WAV استاندارد تبدیل می‌شود.
   return pcmToWav(pcm, 24000, 1);
 }
 
@@ -238,8 +234,10 @@ export default {
       return json({
         service: "SAFA TV Global AI",
         status: "online",
-        version: "3.1.0",
+        version: "3.2.0",
         provider: "Gemini",
+        text_model: TEXT_MODEL,
+        speech_model: SPEECH_MODEL,
         features: [
           "channels",
           "translation",
@@ -259,15 +257,11 @@ export default {
           (url.searchParams.get("code") || "ir").toLowerCase();
 
         if (!["countries", "languages"].includes(type)) {
-          return json({
-            error: "Invalid playlist type"
-          }, 400);
+          return json({ error: "Invalid playlist type" }, 400);
         }
 
         if (!/^[a-z]{2,3}$/.test(code)) {
-          return json({
-            error: "Invalid code"
-          }, 400);
+          return json({ error: "Invalid code" }, 400);
         }
 
         const playlist = await getPlaylist(type, code);
@@ -290,14 +284,11 @@ export default {
     }
 
     if (request.method !== "POST") {
-      return json({
-        error: "Method not allowed"
-      }, 405);
+      return json({ error: "Method not allowed" }, 405);
     }
 
     try {
       const data = await request.json();
-
       const key = data.api_key || env.GEMINI_API_KEY;
 
       if (!key) {
@@ -310,15 +301,11 @@ export default {
         const text = String(data.text || "").trim();
 
         if (!text) {
-          return json({
-            error: "Text is required"
-          }, 400);
+          return json({ error: "Text is required" }, 400);
         }
 
         if (text.length > 12000) {
-          return json({
-            error: "Text is too long"
-          }, 413);
+          return json({ error: "Text is too long" }, 413);
         }
 
         const translated = await translateText(text, key);
@@ -341,9 +328,7 @@ export default {
         }
 
         if (audio.length > 12000000) {
-          return json({
-            error: "Audio is too large"
-          }, 413);
+          return json({ error: "Audio is too large" }, 413);
         }
 
         const transcript = await transcribeAudio(
@@ -363,15 +348,11 @@ export default {
         const text = String(data.text || "").trim();
 
         if (!text) {
-          return json({
-            error: "Text is required"
-          }, 400);
+          return json({ error: "Text is required" }, 400);
         }
 
         if (text.length > 5000) {
-          return json({
-            error: "Text is too long"
-          }, 413);
+          return json({ error: "Text is too long" }, 413);
         }
 
         const audio = await makeSpeech(text, key);
@@ -399,9 +380,7 @@ export default {
         }
 
         if (audio.length > 12000000) {
-          return json({
-            error: "Audio is too large"
-          }, 413);
+          return json({ error: "Audio is too large" }, 413);
         }
 
         const transcript = await transcribeAudio(
@@ -430,9 +409,7 @@ export default {
         });
       }
 
-      return json({
-        error: "Not found"
-      }, 404);
+      return json({ error: "Not found" }, 404);
 
     } catch (error) {
       return json({
