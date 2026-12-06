@@ -11,15 +11,16 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -45,7 +46,6 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -60,12 +60,12 @@ private val Crystal = Color(0xFFBDEFFF)
 private val Blue = Color(0xFF38BDF8)
 private val Muted = Color(0xFFA9C9DF)
 private val Gold = Color(0xFF8FE8FF)
-
 private const val ADULT_PASSWORD = "2027"
 
 private data class Country(
     val name: String,
     val code: String,
+    val flag: String,
     val isLanguage: Boolean = false
 )
 
@@ -109,7 +109,6 @@ class MainActivity : ComponentActivity() {
 private fun SafaScreen() {
 
     val context = LocalContext.current
-    val activity = context as? Activity
     val scope = rememberCoroutineScope()
 
     val isTV = remember {
@@ -120,28 +119,28 @@ private fun SafaScreen() {
 
     val countries = remember {
         listOf(
-            Country("فارسی", "fas", true),
-            Country("ایران", "ir"),
-            Country("افغانستان", "af"),
-            Country("تاجیکستان", "tj"),
-            Country("آمریکا", "us"),
-            Country("انگلستان", "gb"),
-            Country("آلمان", "de"),
-            Country("فرانسه", "fr"),
-            Country("ترکیه", "tr"),
-            Country("عراق", "iq"),
-            Country("امارات", "ae"),
-            Country("کانادا", "ca"),
-            Country("استرالیا", "au"),
-            Country("ایتالیا", "it"),
-            Country("روسیه", "ru"),
-            Country("ژاپن", "jp"),
-            Country("کره جنوبی", "kr"),
-            Country("پاکستان", "pk"),
-            Country("هند", "in"),
-            Country("چین", "cn"),
-            Country("مالزی", "my"),
-            Country("اسپانیا", "es")
+            Country("فارسی", "fas", "🌐", true),
+            Country("ایران", "ir", "🇮🇷"),
+            Country("افغانستان", "af", "🇦🇫"),
+            Country("تاجیکستان", "tj", "🇹🇯"),
+            Country("آمریکا", "us", "🇺🇸"),
+            Country("انگلستان", "gb", "🇬🇧"),
+            Country("آلمان", "de", "🇩🇪"),
+            Country("فرانسه", "fr", "🇫🇷"),
+            Country("ترکیه", "tr", "🇹🇷"),
+            Country("عراق", "iq", "🇮🇶"),
+            Country("امارات", "ae", "🇦🇪"),
+            Country("کانادا", "ca", "🇨🇦"),
+            Country("استرالیا", "au", "🇦🇺"),
+            Country("ایتالیا", "it", "🇮🇹"),
+            Country("روسیه", "ru", "🇷🇺"),
+            Country("ژاپن", "jp", "🇯🇵"),
+            Country("کره جنوبی", "kr", "🇰🇷"),
+            Country("پاکستان", "pk", "🇵🇰"),
+            Country("هند", "in", "🇮🇳"),
+            Country("چین", "cn", "🇨🇳"),
+            Country("مالزی", "my", "🇲🇾"),
+            Country("اسپانیا", "es", "🇪🇸")
         )
     }
 
@@ -162,7 +161,6 @@ private fun SafaScreen() {
     var search by remember { mutableStateOf("") }
 
     var playlistUrl by remember { mutableStateOf("") }
-
     var showSettings by remember { mutableStateOf(false) }
     var showAI by remember { mutableStateOf(false) }
     var fullScreen by remember { mutableStateOf(false) }
@@ -187,6 +185,8 @@ private fun SafaScreen() {
     }
 
     var temporaryKey by remember { mutableStateOf(geminiKey) }
+    var geminiConnected by remember { mutableStateOf(false) }
+    var testingGemini by remember { mutableStateOf(false) }
 
     var aiText by remember { mutableStateOf("") }
     var translatedText by remember { mutableStateOf("") }
@@ -197,7 +197,7 @@ private fun SafaScreen() {
 
     val exoPlayer = remember {
         val httpFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent("SAFA-TV-Android/1.3")
+            .setUserAgent("SAFA-TV-Android/1.4")
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(30000)
             .setReadTimeoutMs(45000)
@@ -214,22 +214,30 @@ private fun SafaScreen() {
         val listener = object : Player.Listener {
 
             override fun onPlayerError(error: PlaybackException) {
-                if (retryCount < 2) {
+                if (retryCount < 1) {
                     retryCount++
 
-                    scope.launch {
-                        delay(1500)
-                        exoPlayer.prepare()
-                        exoPlayer.play()
-                    }
+                    exoPlayer.seekToDefaultPosition()
+                    exoPlayer.prepare()
+                    exoPlayer.play()
                 } else {
-                    status = "این شبکه قابل پخش نیست یا اتصال آن قطع شده است"
+                    status = "خطای پخش: ${error.errorCodeName}"
                 }
             }
 
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_READY) {
-                    status = "پخش آماده است"
+            override fun onPlaybackStateChanged(state: Int) {
+                when (state) {
+                    Player.STATE_BUFFERING -> {
+                        status = "در حال بارگذاری شبکه..."
+                    }
+
+                    Player.STATE_READY -> {
+                        status = "پخش آماده است"
+                    }
+
+                    Player.STATE_ENDED -> {
+                        status = "پخش شبکه پایان یافت"
+                    }
                 }
             }
         }
@@ -243,7 +251,11 @@ private fun SafaScreen() {
     }
 
     val tts = remember {
-        TextToSpeech(context) { }
+        TextToSpeech(context) { result ->
+            if (result == TextToSpeech.SUCCESS) {
+                ttsLanguageReady = true
+            }
+        }
     }
 
     DisposableEffect(tts) {
@@ -253,18 +265,9 @@ private fun SafaScreen() {
         }
     }
 
-    LaunchedEffect(fullScreen, isTV) {
-        activity?.requestedOrientation = when {
-            isTV -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-            fullScreen -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-            else -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        }
-    }
-
     val speechLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-
         if (result.resultCode == Activity.RESULT_OK) {
             val spoken = result.data
                 ?.getStringArrayListExtra(
@@ -279,30 +282,26 @@ private fun SafaScreen() {
     }
 
     fun loadCountry(country: Country) {
-
         selectedCountry = country
+        search = ""
         loading = true
         status = "در حال دریافت شبکه‌های ${country.name}..."
 
         scope.launch {
-
-            val result: List<TVChannel> =
-                withContext(Dispatchers.IO) {
-                    try {
-                        downloadChannels(
-                            country.code,
-                            country.isLanguage
-                        )
-                    } catch (e: Exception) {
-                        emptyList<TVChannel>()
-                    }
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    downloadChannels(country.code, country.isLanguage)
+                } catch (e: Exception) {
+                    emptyList()
                 }
+            }
 
             channels = result
             loading = false
+            selectedChannel = null
 
             status = if (result.isEmpty()) {
-                "شبکه‌ای دریافت نشد؛ اتصال اینترنت را بررسی کنید"
+                "شبکه‌ای دریافت نشد؛ اینترنت یا فهرست را بررسی کنید"
             } else {
                 "${result.size} شبکه دریافت شد"
             }
@@ -310,9 +309,8 @@ private fun SafaScreen() {
     }
 
     fun loadCustomPlaylist() {
-
-        if (playlistUrl.isBlank()) {
-            status = "آدرس M3U را وارد کنید"
+        if (!isValidHttpUrl(playlistUrl)) {
+            status = "آدرس معتبر HTTP یا HTTPS وارد کنید"
             return
         }
 
@@ -320,17 +318,46 @@ private fun SafaScreen() {
         status = "در حال دریافت فهرست اختصاصی..."
 
         scope.launch {
-
-            val result: List<TVChannel> =
-                withContext(Dispatchers.IO) {
-                    try {
-                        downloadM3u(playlistUrl.trim())
-                    } catch (e: Exception) {
-                        emptyList<TVChannel>()
-                    }
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    downloadM3u(playlistUrl.trim())
+                } catch (e: Exception) {
+                    emptyList()
                 }
+            }
 
             channels = result
+            loading = false
+            selectedChannel = null
+            showSettings = false
+
+            status = if (result.isEmpty()) {
+                "فهرست دریافت نشد؛ آدرس یا فرمت M3U را بررسی کنید"
+            } else {
+                "${result.size} شبکه دریافت شد"
+            }
+        }
+    }
+
+    fun loadAdultPlaylist() {
+        if (!isValidHttpUrl(adultPlaylistUrl)) {
+            status = "آدرس معتبر HTTP یا HTTPS وارد کنید"
+            return
+        }
+
+        loading = true
+        status = "در حال دریافت فهرست..."
+
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    downloadM3u(adultPlaylistUrl.trim())
+                } catch (e: Exception) {
+                    emptyList()
+                }
+            }
+
+            adultChannels = result
             loading = false
 
             status = if (result.isEmpty()) {
@@ -341,71 +368,70 @@ private fun SafaScreen() {
         }
     }
 
-    fun loadAdultPlaylist() {
-
-        if (adultPlaylistUrl.isBlank()) {
-            status = "آدرس فهرست را وارد کنید"
-            return
-        }
-
-        loading = true
-
-        scope.launch {
-
-            val result: List<TVChannel> =
-                withContext(Dispatchers.IO) {
-                    try {
-                        downloadM3u(adultPlaylistUrl.trim())
-                    } catch (e: Exception) {
-                        emptyList<TVChannel>()
-                    }
-                }
-
-            adultChannels = result
-            loading = false
-
-            status = if (result.isEmpty()) {
-                "فهرست دریافت نشد"
-            } else {
-                "${result.size} شبکه دریافت شد"
-            }
-        }
-    }
-
     fun playChannel(channel: TVChannel) {
-
         try {
             selectedChannel = channel
             retryCount = 0
 
-            val mediaBuilder = MediaItem.Builder()
+            val mediaItem = MediaItem.Builder()
                 .setUri(channel.url)
-
-            if (channel.url.contains(".m3u8", ignoreCase = true)) {
-                mediaBuilder.setMimeType(
-                    MimeTypes.APPLICATION_M3U8
-                )
-            }
+                .apply {
+                    if (
+                        channel.url.substringBefore("?")
+                            .endsWith(".m3u8", ignoreCase = true)
+                    ) {
+                        setMimeType(MimeTypes.APPLICATION_M3U8)
+                    }
+                }
+                .build()
 
             exoPlayer.stop()
             exoPlayer.clearMediaItems()
-            exoPlayer.setMediaItem(mediaBuilder.build())
-            exoPlayer.prepare()
+            exoPlayer.setMediaItem(mediaItem)
             exoPlayer.volume = playerVolume
+            exoPlayer.prepare()
             exoPlayer.playWhenReady = true
 
-            fullScreen = true
-            status = "در حال پخش: ${channel.name}"
-
+            // انتخاب شبکه باعث چرخش گوشی یا تمام‌صفحه شدن نمی‌شود.
+            status = "در حال اتصال به ${channel.name}..."
         } catch (e: Exception) {
-            status = "خطا در پخش شبکه"
+            status = "خطا در شروع پخش: ${e.message ?: "نامشخص"}"
+        }
+    }
+
+    fun testGemini() {
+        if (geminiKey.isBlank()) {
+            status = "ابتدا کلید Gemini را وارد کنید"
+            return
+        }
+
+        testingGemini = true
+        geminiConnected = false
+
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    callGemini("فقط کلمه OK را بنویس.", geminiKey)
+                } catch (e: Exception) {
+                    "ERROR: ${e.message ?: "ارتباط ناموفق"}"
+                }
+            }
+
+            testingGemini = false
+            geminiConnected = !result.startsWith("ERROR:")
+
+            status = if (geminiConnected) {
+                "اتصال Gemini با موفقیت آزمایش شد"
+            } else {
+                "اتصال Gemini ناموفق بود: ${result.removePrefix("ERROR: ")}"
+            }
         }
     }
 
     fun translateWithGemini() {
-
         if (geminiKey.isBlank()) {
             status = "ابتدا کلید Gemini را در تنظیمات وارد کنید"
+            showAI = false
             showSettings = true
             return
         }
@@ -419,7 +445,6 @@ private fun SafaScreen() {
         translatedText = ""
 
         scope.launch {
-
             val result = withContext(Dispatchers.IO) {
                 try {
                     callGemini(aiText, geminiKey)
@@ -436,17 +461,21 @@ private fun SafaScreen() {
     fun lockAdultSection() {
         adultUnlocked = false
         adultPassword = ""
-        adultChannels = emptyList()
         showAdultSection = false
+        adultChannels = emptyList()
     }
 
     LaunchedEffect(Unit) {
         loadCountry(countries.first())
     }
 
+    BackHandler(enabled = fullScreen) {
+        fullScreen = false
+    }
+
     val filteredChannels = channels.filter {
         it.name.contains(search, ignoreCase = true) ||
-                it.group.contains(search, ignoreCase = true)
+            it.group.contains(search, ignoreCase = true)
     }
 
     Column(
@@ -461,12 +490,10 @@ private fun SafaScreen() {
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Panel, RoundedCornerShape(16.dp))
-                .padding(14.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-
             Column(Modifier.weight(1f)) {
-
                 Text(
                     "SAFA TV",
                     color = Crystal,
@@ -477,7 +504,35 @@ private fun SafaScreen() {
                 Text(
                     "تلویزیون جهانی با هوش مصنوعی",
                     color = Muted,
-                    fontSize = 12.sp
+                    fontSize = 11.sp
+                )
+            }
+
+            // چراغ وضعیت واقعی Gemini
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(11.dp)
+                        .background(
+                            when {
+                                testingGemini -> Gold
+                                geminiConnected -> Color(0xFF35D07F)
+                                else -> Color(0xFFEF5350)
+                            },
+                            RoundedCornerShape(50)
+                        )
+                )
+
+                Text(
+                    when {
+                        testingGemini -> "آزمایش"
+                        geminiConnected -> "متصل"
+                        else -> "قطع"
+                    },
+                    color = Muted,
+                    fontSize = 9.sp
                 )
             }
 
@@ -514,32 +569,65 @@ private fun SafaScreen() {
         LazyRow(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp)
+                .height(76.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             items(countries) { country ->
-
-                Surface(
+                Column(
                     modifier = Modifier
-                        .padding(end = 6.dp)
+                        .padding(end = 7.dp)
+                        .width(68.dp)
+                        .background(
+                            if (selectedCountry == country) {
+                                Color(0xFF15527A)
+                            } else {
+                                Panel
+                            },
+                            RoundedCornerShape(12.dp)
+                        )
                         .clickable {
-                            search = ""
                             loadCountry(country)
-                        },
-                    color = if (selectedCountry == country) {
-                        Blue
-                    } else {
-                        Panel
-                    },
-                    shape = RoundedCornerShape(10.dp)
+                        }
+                        .padding(vertical = 7.dp, horizontal = 3.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    Text(
+                        country.flag,
+                        fontSize = 23.sp
+                    )
+
                     Text(
                         country.name,
                         color = Color.White,
-                        modifier = Modifier.padding(
-                            horizontal = 12.dp,
-                            vertical = 10.dp
-                        ),
-                        fontSize = 12.sp
+                        fontSize = 10.sp,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            // بخش قفل‌دار در انتهای فهرست کشورها
+            item {
+                Column(
+                    modifier = Modifier
+                        .padding(end = 3.dp)
+                        .width(68.dp)
+                        .background(
+                            Color(0xFF43243D),
+                            RoundedCornerShape(12.dp)
+                        )
+                        .clickable {
+                            adultPassword = ""
+                            showAdultPin = true
+                        }
+                        .padding(vertical = 7.dp, horizontal = 3.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text("🔒", fontSize = 23.sp)
+                    Text(
+                        "+۱۸",
+                        color = Gold,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }
@@ -547,16 +635,14 @@ private fun SafaScreen() {
 
         Spacer(Modifier.height(8.dp))
 
-        // پخش‌کننده اصلی
+        // پخش‌کننده داخل صفحه
         if (!fullScreen) {
-
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(190.dp)
                     .background(Color.Black, RoundedCornerShape(12.dp))
             ) {
-
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { viewContext ->
@@ -564,15 +650,13 @@ private fun SafaScreen() {
                             player = exoPlayer
                             useController = true
                             resizeMode =
-                                AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                AspectRatioFrameLayout.RESIZE_MODE_FIT
                             setShowBuffering(
                                 PlayerView.SHOW_BUFFERING_ALWAYS
                             )
                         }
                     },
-                    update = { view ->
-                        view.player = exoPlayer
-                    }
+                    update = { it.player = exoPlayer }
                 )
 
                 IconButton(
@@ -588,7 +672,7 @@ private fun SafaScreen() {
             }
         }
 
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(5.dp))
 
         Text(
             selectedChannel?.name ?: "شبکه‌ای انتخاب نشده است",
@@ -599,7 +683,8 @@ private fun SafaScreen() {
         Text(
             status,
             color = Muted,
-            fontSize = 12.sp
+            fontSize = 11.sp,
+            maxLines = 2
         )
 
         if (loading) {
@@ -609,15 +694,18 @@ private fun SafaScreen() {
             )
         }
 
-        // کنترل صدای پخش
+        // کنترل صدای جمع‌وجور
         Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(42.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-
             Icon(
-                Icons.Default.VolumeUp,
-                contentDescription = "صدا",
-                tint = Crystal
+                Icons.Default.VolumeDown,
+                contentDescription = "کم کردن صدا",
+                tint = Crystal,
+                modifier = Modifier.size(19.dp)
             )
 
             Slider(
@@ -626,12 +714,20 @@ private fun SafaScreen() {
                     playerVolume = it
                     exoPlayer.volume = it
                 },
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(34.dp),
                 valueRange = 0f..1f
+            )
+
+            Text(
+                "${(playerVolume * 100).toInt()}٪",
+                color = Muted,
+                fontSize = 10.sp,
+                modifier = Modifier.width(34.dp)
             )
         }
 
-        // جست‌وجو
         OutlinedTextField(
             value = search,
             onValueChange = { search = it },
@@ -639,66 +735,35 @@ private fun SafaScreen() {
             singleLine = true,
             label = { Text("جست‌وجوی شبکه") },
             leadingIcon = {
-                Icon(
-                    Icons.Default.Search,
-                    contentDescription = null
-                )
+                Icon(Icons.Default.Search, contentDescription = null)
             }
         )
 
         Spacer(Modifier.height(5.dp))
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Text(
+            "شبکه‌ها: ${filteredChannels.size}",
+            color = Crystal
+        )
 
-            Text(
-                "شبکه‌ها: ${filteredChannels.size}",
-                color = Crystal,
-                modifier = Modifier.weight(1f)
-            )
-
-            TextButton(
-                onClick = {
-                    showAdultPin = true
-                    adultPassword = ""
-                }
-            ) {
-                Text(
-                    "بخش +۱۸ 🔒",
-                    color = Gold
-                )
-            }
-        }
-
-        // فهرست شبکه‌ها
         LazyColumn(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
         ) {
-
             items(
                 items = filteredChannels,
                 key = { it.url }
             ) { channel ->
-
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 3.dp)
-                        .background(
-                            Panel,
-                            RoundedCornerShape(10.dp)
-                        )
-                        .clickable {
-                            playChannel(channel)
-                        }
+                        .background(Panel, RoundedCornerShape(10.dp))
+                        .clickable { playChannel(channel) }
                         .padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-
                     Icon(
                         Icons.Default.LiveTv,
                         contentDescription = null,
@@ -708,7 +773,6 @@ private fun SafaScreen() {
                     Spacer(Modifier.width(10.dp))
 
                     Column(Modifier.weight(1f)) {
-
                         Text(
                             channel.name,
                             color = Color.White,
@@ -732,48 +796,21 @@ private fun SafaScreen() {
                 }
             }
         }
-
-        // ورود فهرست M3U
-        OutlinedTextField(
-            value = playlistUrl,
-            onValueChange = { playlistUrl = it },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            label = { Text("آدرس فهرست M3U اختصاصی") }
-        )
-
-        Button(
-            onClick = { loadCustomPlaylist() },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 5.dp)
-        ) {
-            Icon(
-                Icons.Default.Download,
-                contentDescription = null
-            )
-            Text(" دریافت فهرست اختصاصی")
-        }
     }
 
-    // تمام صفحه
+    // نمایش تمام‌صفحه بدون تغییر جهت گوشی
     if (fullScreen) {
-
         Dialog(
-            onDismissRequest = {
-                fullScreen = false
-            },
+            onDismissRequest = { fullScreen = false },
             properties = DialogProperties(
                 usePlatformDefaultWidth = false
             )
         ) {
-
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black)
             ) {
-
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { viewContext ->
@@ -787,9 +824,7 @@ private fun SafaScreen() {
                             )
                         }
                     },
-                    update = { view ->
-                        view.player = exoPlayer
-                    }
+                    update = { it.player = exoPlayer }
                 )
 
                 IconButton(
@@ -797,14 +832,11 @@ private fun SafaScreen() {
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(12.dp)
-                        .background(
-                            Panel,
-                            RoundedCornerShape(50)
-                        )
+                        .background(Panel, RoundedCornerShape(50))
                 ) {
                     Icon(
                         Icons.Default.Close,
-                        contentDescription = "خروج از تمام صفحه",
+                        contentDescription = "خروج",
                         tint = Color.White
                     )
                 }
@@ -820,32 +852,34 @@ private fun SafaScreen() {
         }
     }
 
-    // تنظیمات Gemini
+    // تنظیمات Gemini و فهرست M3U
     if (showSettings) {
-
         AlertDialog(
             onDismissRequest = { showSettings = false },
             containerColor = Panel,
             title = {
-                Text(
-                    "تنظیمات هوش مصنوعی",
-                    color = Crystal
-                )
+                Text("تنظیمات SAFA TV", color = Crystal)
             },
             text = {
-                Column {
-
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 440.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
                     Text(
-                        "کلید API گوگل Gemini را وارد کنید:",
-                        color = Color.White
+                        "اتصال هوش مصنوعی Google Gemini",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
                     )
 
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(8.dp))
 
                     OutlinedTextField(
                         value = temporaryKey,
                         onValueChange = {
                             temporaryKey = it
+                            geminiConnected = false
                         },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
@@ -853,32 +887,94 @@ private fun SafaScreen() {
                         visualTransformation =
                             PasswordVisualTransformation()
                     )
+
+                    Button(
+                        onClick = {
+                            geminiKey = temporaryKey.trim()
+                            preferences.edit()
+                                .putString("gemini_key", geminiKey)
+                                .apply()
+
+                            geminiConnected = false
+                            status = "کلید Gemini ذخیره شد"
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("ذخیره کلید")
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            geminiKey = temporaryKey.trim()
+                            preferences.edit()
+                                .putString("gemini_key", geminiKey)
+                                .apply()
+                            testGemini()
+                        },
+                        enabled = !testingGemini,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (testingGemini) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text("آزمایش اتصال Gemini")
+                    }
+
+                    Text(
+                        if (geminiConnected) {
+                            "وضعیت: متصل"
+                        } else {
+                            "وضعیت: هنوز اتصال تأیید نشده"
+                        },
+                        color = if (geminiConnected) {
+                            Color(0xFF35D07F)
+                        } else {
+                            Muted
+                        },
+                        fontSize = 12.sp
+                    )
+
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 12.dp),
+                        color = Muted
+                    )
+
+                    Text(
+                        "فهرست شبکه اختصاصی M3U",
+                        color = Crystal,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    OutlinedTextField(
+                        value = playlistUrl,
+                        onValueChange = { playlistUrl = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("آدرس M3U") }
+                    )
+
+                    Button(
+                        onClick = { loadCustomPlaylist() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Download,
+                            contentDescription = null
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("دریافت فهرست اختصاصی")
+                    }
                 }
             },
             confirmButton = {
-
-                TextButton(
-                    onClick = {
-
-                        geminiKey = temporaryKey.trim()
-
-                        preferences.edit()
-                            .putString("gemini_key", geminiKey)
-                            .apply()
-
-                        showSettings = false
-                        status = "کلید Gemini ذخیره شد"
-                    }
-                ) {
-                    Text("ذخیره", color = Crystal)
-                }
-            },
-            dismissButton = {
-
-                TextButton(
-                    onClick = { showSettings = false }
-                ) {
-                    Text("بستن", color = Muted)
+                TextButton(onClick = { showSettings = false }) {
+                    Text("بستن", color = Crystal)
                 }
             }
         )
@@ -886,20 +982,19 @@ private fun SafaScreen() {
 
     // هوش مصنوعی و ترجمه
     if (showAI) {
-
         AlertDialog(
             onDismissRequest = { showAI = false },
             containerColor = Panel,
             title = {
-                Text(
-                    "دستیار هوشمند SAFA",
-                    color = Crystal
-                )
+                Text("دستیار هوشمند SAFA", color = Crystal)
             },
             text = {
-
-                Column {
-
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 430.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
                     OutlinedTextField(
                         value = aiText,
                         onValueChange = { aiText = it },
@@ -913,19 +1008,15 @@ private fun SafaScreen() {
                     Row(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-
                         Button(
                             onClick = {
-
                                 val intent = Intent(
                                     RecognizerIntent.ACTION_RECOGNIZE_SPEECH
                                 ).apply {
-
                                     putExtra(
                                         RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                                         RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
                                     )
-
                                     putExtra(
                                         RecognizerIntent.EXTRA_LANGUAGE,
                                         "fa-IR"
@@ -950,9 +1041,7 @@ private fun SafaScreen() {
                         Spacer(Modifier.width(6.dp))
 
                         Button(
-                            onClick = {
-                                translateWithGemini()
-                            }
+                            onClick = { translateWithGemini() }
                         ) {
                             Text("ترجمه با Gemini")
                         }
@@ -965,7 +1054,6 @@ private fun SafaScreen() {
                     }
 
                     if (translatedText.isNotBlank()) {
-
                         Spacer(Modifier.height(10.dp))
 
                         Text(
@@ -982,15 +1070,25 @@ private fun SafaScreen() {
 
                         Button(
                             onClick = {
+                                val languageResult =
+                                    tts.setLanguage(Locale("fa", "IR"))
 
-                                tts.language = Locale("fa", "IR")
-
-                                tts.speak(
-                                    translatedText,
-                                    TextToSpeech.QUEUE_FLUSH,
-                                    null,
-                                    "safa_translation"
-                                )
+                                if (
+                                    languageResult ==
+                                    TextToSpeech.LANG_MISSING_DATA ||
+                                    languageResult ==
+                                    TextToSpeech.LANG_NOT_SUPPORTED
+                                ) {
+                                    status =
+                                        "صدای فارسی در موتور گفتار گوشی موجود نیست"
+                                } else {
+                                    tts.speak(
+                                        translatedText,
+                                        TextToSpeech.QUEUE_FLUSH,
+                                        null,
+                                        "safa_translation"
+                                    )
+                                }
                             },
                             modifier = Modifier.padding(top = 8.dp)
                         ) {
@@ -1004,9 +1102,7 @@ private fun SafaScreen() {
                 }
             },
             confirmButton = {
-                TextButton(
-                    onClick = { showAI = false }
-                ) {
+                TextButton(onClick = { showAI = false }) {
                     Text("بستن", color = Crystal)
                 }
             }
@@ -1015,7 +1111,6 @@ private fun SafaScreen() {
 
     // قفل بخش +۱۸
     if (showAdultPin) {
-
         AlertDialog(
             onDismissRequest = {
                 showAdultPin = false
@@ -1023,18 +1118,12 @@ private fun SafaScreen() {
             },
             containerColor = Panel,
             title = {
-                Text(
-                    "ورود به بخش قفل‌شده",
-                    color = Crystal
-                )
+                Text("ورود به بخش قفل‌شده", color = Crystal)
             },
             text = {
-
                 OutlinedTextField(
                     value = adultPassword,
-                    onValueChange = {
-                        adultPassword = it
-                    },
+                    onValueChange = { adultPassword = it },
                     label = { Text("رمز ورود") },
                     singleLine = true,
                     visualTransformation =
@@ -1042,10 +1131,8 @@ private fun SafaScreen() {
                 )
             },
             confirmButton = {
-
                 TextButton(
                     onClick = {
-
                         if (adultPassword == ADULT_PASSWORD) {
                             adultUnlocked = true
                             showAdultPin = false
@@ -1072,29 +1159,21 @@ private fun SafaScreen() {
         )
     }
 
-    // بخش +۱۸ با فهرست قانونی و ورودی اختصاصی کاربر
+    // بخش قفل‌شده با فهرست مجاز کاربر
     if (showAdultSection && adultUnlocked) {
-
         Dialog(
-            onDismissRequest = {
-                lockAdultSection()
-            },
+            onDismissRequest = { lockAdultSection() },
             properties = DialogProperties(
                 usePlatformDefaultWidth = false
             )
         ) {
-
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Night)
                     .padding(16.dp)
             ) {
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         "بخش قفل‌شده +۱۸",
                         color = Crystal,
@@ -1103,11 +1182,7 @@ private fun SafaScreen() {
                         modifier = Modifier.weight(1f)
                     )
 
-                    IconButton(
-                        onClick = {
-                            lockAdultSection()
-                        }
-                    ) {
+                    IconButton(onClick = { lockAdultSection() }) {
                         Icon(
                             Icons.Default.Lock,
                             contentDescription = "قفل مجدد",
@@ -1124,18 +1199,14 @@ private fun SafaScreen() {
 
                 OutlinedTextField(
                     value = adultPlaylistUrl,
-                    onValueChange = {
-                        adultPlaylistUrl = it
-                    },
+                    onValueChange = { adultPlaylistUrl = it },
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text("آدرس فهرست M3U") },
                     singleLine = true
                 )
 
                 Button(
-                    onClick = {
-                        loadAdultPlaylist()
-                    },
+                    onClick = { loadAdultPlaylist() },
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 8.dp)
@@ -1146,29 +1217,22 @@ private fun SafaScreen() {
                 LazyColumn(
                     modifier = Modifier.weight(1f)
                 ) {
-
                     items(
                         items = adultChannels,
                         key = { it.url }
                     ) { channel ->
-
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(vertical = 4.dp)
-                                .background(
-                                    Panel,
-                                    RoundedCornerShape(10.dp)
-                                )
+                                .background(Panel, RoundedCornerShape(10.dp))
                                 .clickable {
-
                                     playChannel(channel)
                                     lockAdultSection()
                                 }
                                 .padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-
                             Icon(
                                 Icons.Default.LiveTv,
                                 contentDescription = null,
@@ -1193,9 +1257,7 @@ private fun SafaScreen() {
                 }
 
                 Button(
-                    onClick = {
-                        lockAdultSection()
-                    },
+                    onClick = { lockAdultSection() },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(
@@ -1209,12 +1271,24 @@ private fun SafaScreen() {
     }
 }
 
+// وضعیت آماده بودن موتور گفتار
+private var ttsLanguageReady = false
+
+private fun isValidHttpUrl(value: String): Boolean {
+    return try {
+        val url = URL(value.trim())
+        url.protocol.equals("http", true) ||
+            url.protocol.equals("https", true)
+    } catch (e: Exception) {
+        false
+    }
+}
+
 // دریافت شبکه‌های کشور یا زبان
 private fun downloadChannels(
     code: String,
     isLanguage: Boolean
 ): List<TVChannel> {
-
     val address = if (isLanguage) {
         "https://iptv-org.github.io/iptv/languages/$code.m3u"
     } else {
@@ -1225,9 +1299,11 @@ private fun downloadChannels(
 }
 
 // دانلود و پردازش فهرست M3U
-private fun downloadM3u(
-    address: String
-): List<TVChannel> {
+private fun downloadM3u(address: String): List<TVChannel> {
+
+    require(isValidHttpUrl(address)) {
+        "آدرس فهرست معتبر نیست"
+    }
 
     val connection =
         URL(address).openConnection() as HttpURLConnection
@@ -1239,24 +1315,25 @@ private fun downloadM3u(
 
     connection.setRequestProperty(
         "User-Agent",
-        "SAFA-TV-Android/1.3"
+        "SAFA-TV-Android/1.4"
     )
 
     try {
+        val responseCode = connection.responseCode
+
+        if (responseCode !in 200..299) {
+            throw Exception("HTTP $responseCode")
+        }
 
         val result = mutableListOf<TVChannel>()
-
         var channelName = ""
         var groupName = ""
 
-        connection.inputStream.bufferedReader().use { reader ->
-
+        connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
             reader.forEachLine { rawLine ->
-
                 val line = rawLine.trim()
 
                 if (line.startsWith("#EXTINF", ignoreCase = true)) {
-
                     val commaIndex = line.lastIndexOf(",")
 
                     channelName = if (commaIndex >= 0) {
@@ -1265,19 +1342,16 @@ private fun downloadM3u(
                         "شبکه ${result.size + 1}"
                     }
 
-                    groupName = Regex(
-                        """group-title="([^"]*)""""
-                    )
+                    groupName = Regex("""group-title="([^"]*)"""")
                         .find(line)
                         ?.groupValues
                         ?.getOrNull(1)
-                        ?: ""
+                        .orEmpty()
 
                 } else if (
-                    line.startsWith("http", ignoreCase = true) &&
-                    !line.startsWith("#")
+                    line.startsWith("http://", true) ||
+                    line.startsWith("https://", true)
                 ) {
-
                     result.add(
                         TVChannel(
                             name = channelName.ifBlank {
@@ -1309,7 +1383,7 @@ private fun callGemini(
 
     val address =
         "https://generativelanguage.googleapis.com/v1beta/models/" +
-                "gemini-2.5-flash:generateContent?key=$apiKey"
+            "gemini-2.5-flash:generateContent"
 
     val connection =
         URL(address).openConnection() as HttpURLConnection
@@ -1322,6 +1396,10 @@ private fun callGemini(
     connection.setRequestProperty(
         "Content-Type",
         "application/json; charset=UTF-8"
+    )
+    connection.setRequestProperty(
+        "x-goog-api-key",
+        apiKey
     )
 
     val prompt = """
@@ -1347,11 +1425,8 @@ private fun callGemini(
         .toString()
 
     try {
-
         connection.outputStream.use { output ->
-            output.write(
-                requestBody.toByteArray(Charsets.UTF_8)
-            )
+            output.write(requestBody.toByteArray(Charsets.UTF_8))
         }
 
         val responseCode = connection.responseCode
@@ -1363,12 +1438,23 @@ private fun callGemini(
         }
 
         val responseText = responseStream
-            ?.bufferedReader()
+            ?.bufferedReader(Charsets.UTF_8)
             ?.use { it.readText() }
-            ?: ""
+            .orEmpty()
 
         if (responseCode !in 200..299) {
-            throw Exception("Gemini HTTP $responseCode")
+            val message = try {
+                JSONObject(responseText)
+                    .optJSONObject("error")
+                    ?.optString("message")
+            } catch (e: Exception) {
+                null
+            }
+
+            throw Exception(
+                message?.takeIf { it.isNotBlank() }
+                    ?: "Gemini HTTP $responseCode"
+            )
         }
 
         val json = JSONObject(responseText)
