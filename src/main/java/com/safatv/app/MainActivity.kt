@@ -3,6 +3,9 @@ package com.safatv.app
 import android.media.MediaPlayer
 import android.os.Bundle
 import android.content.Context
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -100,8 +103,7 @@ private val countries = listOf(
     Country("سنگاپور", "sg", "🇸🇬"),
     Country("استرالیا", "au", "🇦🇺"),
     Country("نیوزیلند", "nz", "🇳🇿"),
-    Country("آفریقای جنوبی", "za", "🇿🇦"),
-    Country("ژاپن", "jp", "🇯🇵")
+    Country("آفریقای جنوبی", "za", "🇿🇦")
 )
 
 class MainActivity : ComponentActivity() {
@@ -111,6 +113,25 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // تشخیص گوشی، تلویزیون و اندروید باکس
+        val isAndroidTV =
+            packageManager.hasSystemFeature(
+                PackageManager.FEATURE_LEANBACK
+            ) ||
+            packageManager.hasSystemFeature(
+                PackageManager.FEATURE_TELEVISION
+            ) ||
+            (
+                resources.configuration.uiMode and
+                    Configuration.UI_MODE_TYPE_MASK
+            ) == Configuration.UI_MODE_TYPE_TELEVISION
+
+        requestedOrientation = if (isAndroidTV) {
+            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
 
         val prefs = getSharedPreferences(
             "safa_settings",
@@ -213,27 +234,30 @@ class MainActivity : ComponentActivity() {
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        listOf("شبکه‌ها", "هوش مصنوعی", "تنظیمات").forEachIndexed {
-                                index, title ->
-                            Card(
-                                Modifier.weight(1f).clickable { tab = index },
-                                shape = RoundedCornerShape(14.dp),
-                                colors = CardDefaults.cardColors(
-                                    containerColor =
-                                        if (tab == index) Color(0xFF24618B)
-                                        else Panel
-                                )
-                            ) {
-                                Text(
-                                    title,
-                                    color = Crystal,
-                                    modifier = Modifier
-                                        .align(Alignment.CenterHorizontally)
-                                        .padding(12.dp),
-                                    fontSize = 12.sp
-                                )
+                        listOf("شبکه‌ها", "هوش مصنوعی", "تنظیمات")
+                            .forEachIndexed { index, title ->
+                                Card(
+                                    Modifier.weight(1f).clickable {
+                                        tab = index
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = CardDefaults.cardColors(
+                                        containerColor =
+                                            if (tab == index)
+                                                Color(0xFF24618B)
+                                            else Panel
+                                    )
+                                ) {
+                                    Text(
+                                        title,
+                                        color = Crystal,
+                                        modifier = Modifier
+                                            .align(Alignment.CenterHorizontally)
+                                            .padding(12.dp),
+                                        fontSize = 12.sp
+                                    )
+                                }
                             }
-                        }
                     }
 
                     Spacer(Modifier.height(12.dp))
@@ -278,7 +302,8 @@ class MainActivity : ComponentActivity() {
                                                             "${result.size} شبکه دریافت شد"
 
                                                     } catch (e: Exception) {
-                                                        status = e.message ?: "خطای دریافت"
+                                                        status =
+                                                            e.message ?: "خطای دریافت"
                                                     }
                                                     loading = false
                                                 }
@@ -293,7 +318,8 @@ class MainActivity : ComponentActivity() {
                                                 .fillMaxWidth()
                                                 .background(Glass)
                                                 .padding(10.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally
+                                            horizontalAlignment =
+                                                Alignment.CenterHorizontally
                                         ) {
                                             Text(country.flag, fontSize = 29.sp)
                                             Text(
@@ -358,7 +384,9 @@ class MainActivity : ComponentActivity() {
                                     Text(
                                         "$channelLimit",
                                         color = White,
-                                        modifier = Modifier.align(Alignment.CenterVertically)
+                                        modifier = Modifier.align(
+                                            Alignment.CenterVertically
+                                        )
                                     )
 
                                     TextButton(
@@ -380,8 +408,12 @@ class MainActivity : ComponentActivity() {
                                             .padding(vertical = 3.dp)
                                             .clickable {
                                                 selectedChannel = channel
-                                                playChannel(channel.url, channelVolume)
-                                                status = "در حال پخش ${channel.name}"
+                                                playChannel(
+                                                    channel.url,
+                                                    channelVolume
+                                                )
+                                                status =
+                                                    "در حال پخش ${channel.name}"
                                             },
                                         colors = CardDefaults.cardColors(
                                             containerColor =
@@ -392,7 +424,8 @@ class MainActivity : ComponentActivity() {
                                     ) {
                                         Row(
                                             Modifier.padding(12.dp),
-                                            verticalAlignment = Alignment.CenterVertically
+                                            verticalAlignment =
+                                                Alignment.CenterVertically
                                         ) {
                                             Text("▶", color = Cyan)
                                             Spacer(Modifier.width(10.dp))
@@ -401,7 +434,11 @@ class MainActivity : ComponentActivity() {
                                                 color = White,
                                                 modifier = Modifier.weight(1f)
                                             )
-                                            Text("LIVE", color = Cyan, fontSize = 10.sp)
+                                            Text(
+                                                "LIVE",
+                                                color = Cyan,
+                                                fontSize = 10.sp
+                                            )
                                         }
                                     }
                                 }
@@ -440,8 +477,10 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    if (adultUnlocked) "قفل‌کردن بخش +۱۸"
-                                    else "🔞 ورود به بخش +۱۸",
+                                    if (adultUnlocked)
+                                        "قفل‌کردن بخش +۱۸"
+                                    else
+                                        "🔞 ورود به بخش +۱۸",
                                     color = Crystal
                                 )
                             }
@@ -478,7 +517,10 @@ class MainActivity : ComponentActivity() {
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(120.dp)
-                                        .background(Panel, RoundedCornerShape(12.dp))
+                                        .background(
+                                            Panel,
+                                            RoundedCornerShape(12.dp)
+                                        )
                                         .padding(12.dp),
                                     textStyle = androidx.compose.ui.text.TextStyle(
                                         color = White,
@@ -497,11 +539,16 @@ class MainActivity : ComponentActivity() {
                                                 translatedText = withContext(
                                                     Dispatchers.IO
                                                 ) {
-                                                    translate(backend, inputText, apiKey)
+                                                    translate(
+                                                        backend,
+                                                        inputText,
+                                                        apiKey
+                                                    )
                                                 }
                                                 status = "ترجمه موفق بود"
                                             } catch (e: Exception) {
-                                                status = e.message ?: "خطای ترجمه"
+                                                status =
+                                                    e.message ?: "خطای ترجمه"
                                             }
                                             loading = false
                                         }
@@ -522,7 +569,10 @@ class MainActivity : ComponentActivity() {
                                     color = White,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(Panel, RoundedCornerShape(12.dp))
+                                        .background(
+                                            Panel,
+                                            RoundedCornerShape(12.dp)
+                                        )
                                         .padding(12.dp)
                                 )
 
@@ -539,7 +589,8 @@ class MainActivity : ComponentActivity() {
                                 )
 
                                 Button(
-                                    enabled = !loading && translatedText.isNotBlank(),
+                                    enabled = !loading &&
+                                        translatedText.isNotBlank(),
                                     onClick = {
                                         loading = true
                                         lifecycleScope.launch {
@@ -547,12 +598,17 @@ class MainActivity : ComponentActivity() {
                                                 val audio = withContext(
                                                     Dispatchers.IO
                                                 ) {
-                                                    generateSpeech(backend, translatedText)
+                                                    generateSpeech(
+                                                        backend,
+                                                        translatedText
+                                                    )
                                                 }
                                                 playDub(audio, dubVolume)
-                                                status = "صدای دوبله در حال پخش است"
+                                                status =
+                                                    "صدای دوبله در حال پخش است"
                                             } catch (e: Exception) {
-                                                status = e.message ?: "خطای تولید صدا"
+                                                status =
+                                                    e.message ?: "خطای تولید صدا"
                                             }
                                             loading = false
                                         }
@@ -600,10 +656,14 @@ class MainActivity : ComponentActivity() {
                                 BasicTextField(
                                     value = apiKey,
                                     onValueChange = { apiKey = it },
-                                    visualTransformation = PasswordVisualTransformation(),
+                                    visualTransformation =
+                                        PasswordVisualTransformation(),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(Panel, RoundedCornerShape(12.dp))
+                                        .background(
+                                            Panel,
+                                            RoundedCornerShape(12.dp)
+                                        )
                                         .padding(14.dp),
                                     textStyle = androidx.compose.ui.text.TextStyle(
                                         color = White
@@ -619,7 +679,10 @@ class MainActivity : ComponentActivity() {
                                     onValueChange = { backend = it },
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(Panel, RoundedCornerShape(12.dp))
+                                        .background(
+                                            Panel,
+                                            RoundedCornerShape(12.dp)
+                                        )
                                         .padding(14.dp),
                                     textStyle = androidx.compose.ui.text.TextStyle(
                                         color = White
@@ -668,15 +731,21 @@ class MainActivity : ComponentActivity() {
                         "SAFA TV • CRYSTAL BLUE",
                         color = Color(0xFF679AB9),
                         fontSize = 10.sp,
-                        modifier = Modifier.align(Alignment.CenterHorizontally)
+                        modifier = Modifier.align(
+                            Alignment.CenterHorizontally
+                        )
                     )
                 }
             }
 
             if (showAdultDialog) {
                 AlertDialog(
-                    onDismissRequest = { showAdultDialog = false },
-                    title = { Text("بخش محدودیت سنی") },
+                    onDismissRequest = {
+                        showAdultDialog = false
+                    },
+                    title = {
+                        Text("بخش محدودیت سنی")
+                    },
                     text = {
                         Column {
                             Text("برای ورود، تأیید کن که سن قانونی را داری.")
@@ -685,7 +754,8 @@ class MainActivity : ComponentActivity() {
                             BasicTextField(
                                 value = adultPassword,
                                 onValueChange = { adultPassword = it },
-                                visualTransformation = PasswordVisualTransformation()
+                                visualTransformation =
+                                    PasswordVisualTransformation()
                             )
                         }
                     },
@@ -701,12 +771,18 @@ class MainActivity : ComponentActivity() {
                                 adultPassword = ""
                                 showAdultDialog = false
                             }
-                        ) { Text("ورود") }
+                        ) {
+                            Text("ورود")
+                        }
                     },
                     dismissButton = {
                         TextButton(
-                            onClick = { showAdultDialog = false }
-                        ) { Text("انصراف") }
+                            onClick = {
+                                showAdultDialog = false
+                            }
+                        ) {
+                            Text("انصراف")
+                        }
                     }
                 )
             }
@@ -718,7 +794,8 @@ class MainActivity : ComponentActivity() {
         code: String
     ): List<TVChannel> {
 
-        val type = if (code == "fas") "languages" else "countries"
+        val type =
+            if (code == "fas") "languages" else "countries"
 
         val connection = URL(
             "${backend.trimEnd('/')}/channels?type=$type&code=$code"
@@ -785,7 +862,10 @@ class MainActivity : ComponentActivity() {
         connection.doOutput = true
         connection.connectTimeout = 30000
         connection.readTimeout = 60000
-        connection.setRequestProperty("Content-Type", "application/json")
+        connection.setRequestProperty(
+            "Content-Type",
+            "application/json"
+        )
 
         try {
             val body = JSONObject()
@@ -794,22 +874,33 @@ class MainActivity : ComponentActivity() {
                 .put("api_key", key)
 
             connection.outputStream.use {
-                it.write(body.toString().toByteArray(Charsets.UTF_8))
+                it.write(
+                    body.toString().toByteArray(Charsets.UTF_8)
+                )
             }
 
             val code = connection.responseCode
+
             val stream =
-                if (code in 200..299) connection.inputStream
-                else connection.errorStream
+                if (code in 200..299)
+                    connection.inputStream
+                else
+                    connection.errorStream
 
-            val result = stream.bufferedReader().use { it.readText() }
+            val result = stream.bufferedReader().use {
+                it.readText()
+            }
 
-            if (code !in 200..299) throw Exception(result)
+            if (code !in 200..299) {
+                throw Exception(result)
+            }
 
             val json = JSONObject(result)
 
             if (!json.optBoolean("success", false)) {
-                throw Exception(json.optString("error", "خطای ترجمه"))
+                throw Exception(
+                    json.optString("error", "خطای ترجمه")
+                )
             }
 
             return json.optString("translated_text")
@@ -831,13 +922,18 @@ class MainActivity : ComponentActivity() {
         connection.doOutput = true
         connection.connectTimeout = 30000
         connection.readTimeout = 120000
-        connection.setRequestProperty("Content-Type", "application/json")
+        connection.setRequestProperty(
+            "Content-Type",
+            "application/json"
+        )
 
         try {
             val body = JSONObject().put("text", text)
 
             connection.outputStream.use {
-                it.write(body.toString().toByteArray(Charsets.UTF_8))
+                it.write(
+                    body.toString().toByteArray(Charsets.UTF_8)
+                )
             }
 
             if (connection.responseCode !in 200..299) {
@@ -845,17 +941,28 @@ class MainActivity : ComponentActivity() {
                     ?.bufferedReader()
                     ?.use { it.readText() }
 
-                throw Exception(error ?: "خطای تولید صدا")
+                throw Exception(
+                    error ?: "خطای تولید صدا"
+                )
             }
 
-            return connection.inputStream.use { it.readBytes() }
+            return connection.inputStream.use {
+                it.readBytes()
+            }
         } finally {
             connection.disconnect()
         }
     }
 
-    private fun playDub(audio: ByteArray, volume: Float) {
-        val file = java.io.File(cacheDir, "safa_voice.mp3")
+    private fun playDub(
+        audio: ByteArray,
+        volume: Float
+    ) {
+        val file = java.io.File(
+            cacheDir,
+            "safa_voice.mp3"
+        )
+
         file.writeBytes(audio)
 
         dubPlayer?.release()
@@ -863,20 +970,31 @@ class MainActivity : ComponentActivity() {
         dubPlayer = MediaPlayer().apply {
             setDataSource(file.absolutePath)
             setVolume(volume, volume)
-            setOnPreparedListener { it.start() }
-            setOnErrorListener { _, _, _ -> true }
+            setOnPreparedListener {
+                it.start()
+            }
+            setOnErrorListener { _, _, _ ->
+                true
+            }
             prepareAsync()
         }
     }
 
-    private fun playChannel(url: String, volume: Float) {
+    private fun playChannel(
+        url: String,
+        volume: Float
+    ) {
         channelPlayer?.release()
 
         channelPlayer = MediaPlayer().apply {
             setDataSource(url)
             setVolume(volume, volume)
-            setOnPreparedListener { it.start() }
-            setOnErrorListener { _, _, _ -> true }
+            setOnPreparedListener {
+                it.start()
+            }
+            setOnErrorListener { _, _, _ ->
+                true
+            }
             prepareAsync()
         }
     }
