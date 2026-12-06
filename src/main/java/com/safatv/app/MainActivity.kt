@@ -1,5 +1,6 @@
 package com.safatv.app
 
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.speech.RecognizerIntent
@@ -8,13 +9,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -25,7 +24,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
-import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -78,7 +76,7 @@ private val countries = listOf(
 private val Navy = Color(0xFF071A2C)
 private val Panel = Color(0xFF102B43)
 private val Blue = Color(0xFF55C8FF)
-private val WhiteBlue = Color(0xFFBDEFFF)
+private val Crystal = Color(0xFFBDEFFF)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -88,7 +86,7 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(
                 colorScheme = darkColorScheme(
                     primary = Blue,
-                    secondary = WhiteBlue,
+                    secondary = Crystal,
                     background = Navy,
                     surface = Panel
                 )
@@ -104,8 +102,9 @@ fun SafaScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var channels by remember { mutableStateOf(emptyList<TVChannel>()) }
-    var filtered by remember { mutableStateOf(emptyList<TVChannel>()) }
+    var channels by remember { mutableStateOf<List<TVChannel>>(emptyList()) }
+    var filtered by remember { mutableStateOf<List<TVChannel>>(emptyList()) }
+
     var selectedCountry by remember { mutableStateOf(countries.first()) }
     var selectedChannel by remember { mutableStateOf<TVChannel?>(null) }
 
@@ -122,18 +121,13 @@ fun SafaScreen() {
     var aiBusy by remember { mutableStateOf(false) }
 
     var playlistUrl by remember { mutableStateOf("") }
-    var spokenText by remember { mutableStateOf("") }
 
     val player = remember {
         ExoPlayer.Builder(context).build()
     }
 
     val tts = remember {
-        TextToSpeech(context) { result ->
-            if (result == TextToSpeech.SUCCESS) {
-                ttsReady = true
-            }
-        }
+        TextToSpeech(context) { }
     }
 
     DisposableEffect(Unit) {
@@ -151,13 +145,12 @@ fun SafaScreen() {
         )
 
         if (!words.isNullOrEmpty()) {
-            spokenText = words[0]
             aiPrompt = words[0]
             status = "گفتار دریافت شد"
         }
     }
 
-    fun startSpeechRecognition() {
+    fun recognizeSpeech() {
         try {
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(
@@ -169,7 +162,7 @@ fun SafaScreen() {
             }
             speechLauncher.launch(intent)
         } catch (_: Exception) {
-            status = "تشخیص گفتار در این دستگاه در دسترس نیست"
+            status = "تشخیص گفتار در دسترس نیست"
         }
     }
 
@@ -187,11 +180,13 @@ fun SafaScreen() {
 
     suspend fun loadPlaylist(url: String, country: String) {
         busy = true
-        status = "در حال دریافت شبکه‌ها..."
+        status = "در حال دریافت فهرست شبکه‌ها..."
 
         try {
-            val result = withContext(Dispatchers.IO) {
-                val connection = URL(url).openConnection() as HttpURLConnection
+            val loaded: List<TVChannel> = withContext(Dispatchers.IO) {
+                val connection =
+                    URL(url).openConnection() as HttpURLConnection
+
                 connection.connectTimeout = 15000
                 connection.readTimeout = 25000
                 connection.setRequestProperty("User-Agent", "SAFA-TV/1.1")
@@ -199,7 +194,7 @@ fun SafaScreen() {
                 try {
                     val text = connection.inputStream
                         .bufferedReader()
-                        .use { it.readText() }
+                        .use { reader -> reader.readText() }
 
                     parseM3u(text, country)
                 } finally {
@@ -207,50 +202,33 @@ fun SafaScreen() {
                 }
             }
 
-            channels = (channels.filterNot {
-                it.country == country
-            } + result).distinctBy { it.url }
+            channels = (
+                channels.filterNot { channel ->
+                    channel.country == country
+                } + loaded
+            ).distinctBy { channel ->
+                channel.url
+            }
 
-            filtered = result
+            filtered = loaded
             selectedChannel = null
 
-            status = if (result.isEmpty()) {
+            status = if (loaded.isEmpty()) {
                 "شبکه‌ای در این فهرست پیدا نشد"
             } else {
-                "${result.size} شبکه دریافت شد"
+                "${loaded.size} شبکه دریافت شد"
             }
 
         } catch (e: Exception) {
-            status = "خطا در دریافت فهرست؛ اینترنت یا لینک را بررسی کنید"
+            status = "دریافت شبکه ناموفق بود؛ اینترنت یا لینک را بررسی کنید"
         } finally {
             busy = false
-        }
-    }
-
-    fun playChannel(channel: TVChannel) {
-        try {
-            selectedChannel = channel
-            player.setMediaItem(MediaItem.fromUri(channel.url))
-            player.prepare()
-            player.playWhenReady = true
-            status = "در حال پخش: ${channel.name}"
-        } catch (_: Exception) {
-            status = "پخش این شبکه ممکن نیست"
-        }
-    }
-
-    fun filterChannels(text: String) {
-        query = text
-        filtered = channels.filter {
-            it.name.contains(text, ignoreCase = true) ||
-                it.country.contains(text, ignoreCase = true)
         }
     }
 
     fun selectCountry(country: Country) {
         selectedCountry = country
         query = ""
-        selectedChannel = null
 
         val url = if (country.code == "fas") {
             "https://iptv-org.github.io/iptv/languages/fas.m3u"
@@ -260,6 +238,25 @@ fun SafaScreen() {
 
         scope.launch {
             loadPlaylist(url, country.code)
+        }
+    }
+
+    fun playChannel(channel: TVChannel) {
+        try {
+            selectedChannel = channel
+            player.setMediaItem(MediaItem.fromUri(channel.url))
+            player.prepare()
+            player.play()
+            status = "در حال پخش: ${channel.name}"
+        } catch (_: Exception) {
+            status = "پخش این شبکه ممکن نیست"
+        }
+    }
+
+    fun filterChannels(text: String) {
+        query = text
+        filtered = channels.filter { channel ->
+            channel.name.contains(text, ignoreCase = true)
         }
     }
 
@@ -301,29 +298,27 @@ fun SafaScreen() {
                     )
                 }
 
-                connection.outputStream.use {
-                    it.write(body.toString().toByteArray(Charsets.UTF_8))
+                connection.outputStream.use { output ->
+                    output.write(body.toString().toByteArray(Charsets.UTF_8))
                 }
 
-                val responseCode = connection.responseCode
-
-                val responseStream = if (responseCode in 200..299) {
+                val code = connection.responseCode
+                val stream = if (code in 200..299) {
                     connection.inputStream
                 } else {
                     connection.errorStream
                 }
 
-                val responseText = responseStream
-                    ?.bufferedReader()
-                    ?.use { it.readText() }
-                    ?: ""
+                val response = stream?.bufferedReader()?.use {
+                    reader -> reader.readText()
+                } ?: ""
 
-                if (responseCode !in 200..299) {
-                    throw Exception("خطای سرویس Gemini: $responseCode")
+                if (code !in 200..299) {
+                    throw Exception("خطای Gemini: HTTP $code")
                 }
 
-                val json = JSONObject(responseText)
-                json.getJSONArray("candidates")
+                JSONObject(response)
+                    .getJSONArray("candidates")
                     .getJSONObject(0)
                     .getJSONObject("content")
                     .getJSONArray("parts")
@@ -339,7 +334,7 @@ fun SafaScreen() {
     LaunchedEffect(Unit) {
         aiKey = context.getSharedPreferences(
             "safa_settings",
-            android.content.Context.MODE_PRIVATE
+            Context.MODE_PRIVATE
         ).getString("gemini_key", "") ?: ""
 
         loadPlaylist(
@@ -351,7 +346,6 @@ fun SafaScreen() {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Navy)
             .padding(12.dp)
     ) {
         Row(
@@ -362,14 +356,13 @@ fun SafaScreen() {
             Column {
                 Text(
                     "SAFA TV",
-                    color = WhiteBlue,
+                    color = Crystal,
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
                     "تلویزیون جهانی و دوبله هوشمند",
-                    color = Color.LightGray,
-                    style = MaterialTheme.typography.bodySmall
+                    color = Color.LightGray
                 )
             }
 
@@ -378,9 +371,311 @@ fun SafaScreen() {
             }
         }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
                 onClick = { showPlaylist = true },
-                modifier = Modifier.weight
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("افزودن فهرست")
+            }
+
+            Button(
+                onClick = { recognizeSpeech() },
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("تشخیص گفتار")
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        Text(status, color = Blue)
+
+        if (showAi) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = Panel)
+            ) {
+                Column(Modifier.padding(10.dp)) {
+                    Text(
+                        "تنظیمات هوش مصنوعی Gemini",
+                        color = Crystal,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    OutlinedTextField(
+                        value = aiKey,
+                        onValueChange = { aiKey = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("کلید API گوگل Gemini") },
+                        singleLine = true
+                    )
+
+                    Button(
+                        onClick = {
+                            context.getSharedPreferences(
+                                "safa_settings",
+                                Context.MODE_PRIVATE
+                            ).edit()
+                                .putString("gemini_key", aiKey)
+                                .apply()
+
+                            status = "کلید Gemini ذخیره شد"
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("ذخیره کلید")
+                    }
+
+                    OutlinedTextField(
+                        value = aiPrompt,
+                        onValueChange = { aiPrompt = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("متن برای ترجمه یا پرسش") }
+                    )
+
+                    Button(
+                        enabled = !aiBusy &&
+                            aiPrompt.isNotBlank() &&
+                            aiKey.isNotBlank(),
+                        onClick = {
+                            scope.launch {
+                                aiBusy = true
+                                aiResponse = ""
+
+                                try {
+                                    aiResponse = askGemini(aiPrompt, aiKey)
+                                    status = "پاسخ Gemini دریافت شد"
+                                } catch (e: Exception) {
+                                    aiResponse =
+                                        "خطا در ارتباط با Gemini: ${e.message}"
+                                    status = "ارتباط با هوش مصنوعی ناموفق بود"
+                                } finally {
+                                    aiBusy = false
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            if (aiBusy) "در حال پردازش..."
+                            else "ارسال به Gemini"
+                        )
+                    }
+
+                    if (aiResponse.isNotBlank()) {
+                        Text(
+                            aiResponse,
+                            color = Crystal,
+                            modifier = Modifier.padding(8.dp)
+                        )
+
+                        Button(
+                            onClick = { speakText(aiResponse) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("خواندن پاسخ با صدای فارسی")
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        Text(
+            "انتخاب کشور و زبان",
+            color = Crystal,
+            fontWeight = FontWeight.Bold
+        )
+
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            items(countries) { country ->
+                FilterChip(
+                    selected = selectedCountry.code == country.code,
+                    onClick = { selectCountry(country) },
+                    label = { Text(country.name) }
+                )
+            }
+        }
+
+        OutlinedTextField(
+            value = query,
+            onValueChange = { filterChannels(it) },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("جست‌وجوی شبکه") },
+            singleLine = true
+        )
+
+        Spacer(Modifier.height(8.dp))
+
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(190.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = Color.Black
+            )
+        ) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { viewContext ->
+                    PlayerView(viewContext).apply {
+                        useController = true
+                        resizeMode =
+                            AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    }
+                },
+                update = { view ->
+                    view.player = player
+                }
+            )
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                selectedChannel?.name ?: "شبکه‌ای انتخاب نشده",
+                color = Crystal
+            )
+
+            Text(
+                "${filtered.size} شبکه",
+                color = Blue
+            )
+        }
+
+        if (busy) {
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            items(filtered) { channel ->
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            playChannel(channel)
+                        },
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (
+                            selectedChannel?.url == channel.url
+                        ) {
+                            Color(0xFF174B70)
+                        } else {
+                            Panel
+                        }
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            channel.name,
+                            color = Crystal,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text("▶ پخش", color = Blue)
+                    }
+                }
+            }
+        }
+    }
+
+    if (showPlaylist) {
+        AlertDialog(
+            onDismissRequest = { showPlaylist = false },
+            title = { Text("افزودن فهرست شبکه‌ها") },
+            text = {
+                OutlinedTextField(
+                    value = playlistUrl,
+                    onValueChange = { playlistUrl = it },
+                    label = { Text("آدرس فایل M3U") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showPlaylist = false
+
+                        if (
+                            playlistUrl.startsWith("http://") ||
+                            playlistUrl.startsWith("https://")
+                        ) {
+                            scope.launch {
+                                loadPlaylist(playlistUrl, "custom")
+                            }
+                        } else {
+                            status = "آدرس معتبر وارد کنید"
+                        }
+                    }
+                ) {
+                    Text("دریافت شبکه‌ها")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPlaylist = false }) {
+                    Text("انصراف")
+                }
+            }
+        )
+    }
+}
+
+private fun parseM3u(
+    text: String,
+    country: String
+): List<TVChannel> {
+    val result = mutableListOf<TVChannel>()
+    var channelName = ""
+
+    text.lineSequence().forEach { rawLine ->
+        val line = rawLine.trim()
+
+        when {
+            line.startsWith("#EXTINF", ignoreCase = true) -> {
+                channelName = line.substringAfterLast(",")
+                    .trim()
+                    .ifBlank { "شبکه بدون نام" }
+            }
+
+            line.startsWith("http://") ||
+                line.startsWith("https://") -> {
+
+                result.add(
+                    TVChannel(
+                        name = channelName.ifBlank {
+                            "شبکه تلویزیونی"
+                        },
+                        url = line,
+                        country = country
+                    )
+                )
+
+                channelName = ""
+            }
+        }
+    }
+
+    return result
+}
