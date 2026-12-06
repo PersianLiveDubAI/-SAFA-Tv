@@ -35,7 +35,14 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +52,11 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 
 private val Navy = Color(0xFF041321)
 private val Panel = Color(0xFF102B43)
@@ -153,6 +165,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@OptIn(UnstableApi::class)
 @Composable
 private fun SafaScreen() {
     val context = LocalContext.current
@@ -181,10 +194,30 @@ private fun SafaScreen() {
     var channelVolume by remember { mutableFloatStateOf(1f) }
     var dubVolume by remember { mutableFloatStateOf(1f) }
     var reduceOriginalDuringDub by remember { mutableStateOf(true) }
+    var liveDubEnabled by remember { mutableStateOf(true) }
+    var dubVoice by remember { mutableStateOf("Kore") } // Kore: صدای زن، Charon: صدای مرد
     var fullscreen by remember { mutableStateOf(false) }
 
     var ttsLanguageReady by remember { mutableStateOf(false) }
-    val player = remember { ExoPlayer.Builder(context).build() }
+    // دریافت PCM از خروجی رمزگشایی‌شده ExoPlayer؛ تصویر و صدای اصلی بدون تغییر ادامه دارند.
+    val audioCapture = remember { PcmCaptureBuffer() }
+    val player = remember {
+        val captureProcessor = CaptureAudioProcessor(audioCapture)
+        val renderersFactory = object : DefaultRenderersFactory(context) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink? {
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(false)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(captureProcessor))
+                    .build()
+            }
+        }
+        ExoPlayer.Builder(context, renderersFactory).build()
+    }
     // پلیر مستقل برای صدای ترجمه؛ پخش تصویر شبکه را متوقف نمی‌کند.
     val voicePlayer = remember { ExoPlayer.Builder(context).build() }
     val tts = remember {
@@ -208,9 +241,18 @@ private fun SafaScreen() {
                 }
             }
         }
+        val voiceListener = object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_ENDED || state == Player.STATE_IDLE) {
+                    player.volume = channelVolume
+                }
+            }
+        }
         player.addListener(listener)
+        voicePlayer.addListener(voiceListener)
         onDispose {
             player.removeListener(listener)
+            voicePlayer.removeListener(voiceListener)
             player.release()
             voicePlayer.release()
             tts.shutdown()
@@ -218,6 +260,7 @@ private fun SafaScreen() {
     }
 
     fun play(channel: TVChannel) {
+        audioCapture.clear()
         selectedChannel = channel
         playerStatus = "در حال اتصال به ${channel.name}"
         try {
@@ -232,7 +275,7 @@ private fun SafaScreen() {
     fun setFullscreen(enabled: Boolean) {
         fullscreen = enabled
         val activity = context as? Activity
-        activity?.requestedOrientation = if (enabled) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        activity?.requestedOrientation = if (enabled) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
             else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         activity?.window?.decorView?.systemUiVisibility = if (enabled) (
             android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or
@@ -241,19 +284,22 @@ private fun SafaScreen() {
                 android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
                 android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
                 android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-            ) else android.view.View.SYSTEM_UI_FLAG_VISIBLE
+            ) else 0
     }
 
     fun closePlayer() {
         setFullscreen(false)
+        voicePlayer.stop()
+        voicePlayer.clearMediaItems()
+        audioCapture.clear()
+        player.volume = channelVolume
         player.pause()
         player.stop()
         selectedChannel = null
     }
 
-    BackHandler(enabled = fullscreen || selectedChannel != null || showAi || showPlaylist || showAdult) {
+    BackHandler(enabled = selectedChannel != null || showAi || showPlaylist || showAdult) {
         when {
-            fullscreen -> setFullscreen(false)
             selectedChannel != null -> closePlayer()
             showAi -> showAi = false
             showPlaylist -> showPlaylist = false
@@ -304,7 +350,7 @@ private fun SafaScreen() {
         aiBusy = true
         scope.launch {
             try {
-                val result = withContext(Dispatchers.IO) { callWorkerGenerate("فقط بنویس: متصل", aiKey) }
+                val result = withContext(Dispatchers.IO) { callGemini(aiKey, "فقط بنویس: متصل") }
                 geminiConnected = result.isNotBlank()
                 status = if (geminiConnected == true) "اتصال Gemini برقرار است" else "پاسخ Gemini خالی است"
             } catch (e: Exception) {
@@ -368,7 +414,7 @@ private fun SafaScreen() {
         aiOutput = ""
         scope.launch {
             val answer = withContext(Dispatchers.IO) {
-                try { callWorkerGenerate(aiInput, aiKey) }
+                try { callGemini(aiKey, aiInput) }
                 catch (e: Exception) { "خطا در ارتباط با Gemini: ${e.message ?: "نامشخص"}" }
             }
             aiOutput = answer
@@ -388,8 +434,10 @@ private fun SafaScreen() {
         aiBusy = true
         scope.launch {
             try {
-                // ترجمه از مسیر ثابت Worker انجام می‌شود تا پاسخ HTML گوگل مستقیماً وارد JSON نشود.
-                aiOutput = withContext(Dispatchers.IO) { callWorkerTranslate(aiInput, aiKey) }
+                // ترجمه مستقیم با همان کلید Gemini؛ به قرارداد نامشخص Worker وابسته نیست.
+                aiOutput = withContext(Dispatchers.IO) {
+                    callGemini(aiKey, "متن زیر را دقیق و روان به فارسی ترجمه کن. فقط ترجمه را برگردان:\n$aiInput")
+                }
                 geminiConnected = true
                 status = "ترجمه با Gemini انجام شد"
             } catch (e: Exception) {
@@ -412,9 +460,9 @@ private fun SafaScreen() {
         scope.launch {
             try {
                 try {
-                    val audio = withContext(Dispatchers.IO) { callWorkerSpeech(aiOutput, aiKey) }
+                    val audio = withContext(Dispatchers.IO) { callWorkerSpeech(aiOutput, aiKey, dubVoice) }
                     val audioFile = java.io.File(context.cacheDir, "safa_voice.wav")
-                    audioFile.writeBytes(audio)
+                    audioFile.writeBytes(ensureWav(audio, "audio/L16;rate=24000"))
                     voicePlayer.setMediaItem(MediaItem.fromUri(android.net.Uri.fromFile(audioFile)))
                     voicePlayer.prepare()
                     voicePlayer.volume = dubVolume
@@ -440,6 +488,62 @@ private fun SafaScreen() {
                 status = "خطای تولید صدا: ${e.message ?: "نامشخص"}"
             } finally {
                 aiBusy = false
+            }
+        }
+    }
+
+    // دوبله خودکار: هر چند ثانیه از PCM واقعی خروجی شبکه نمونه می‌گیرد و به Worker می‌فرستد.
+    // پردازش شبکه در IO انجام می‌شود تا پخش و رابط کاربری متوقف نشوند.
+    LaunchedEffect(selectedChannel?.url, liveDubEnabled, aiKey, dubVoice) {
+        val activeChannel = selectedChannel
+        if (activeChannel != null && liveDubEnabled) {
+            if (aiKey.isBlank()) {
+                status = "برای دوبله خودکار، کلید Gemini شخصی خود را در تنظیمات وارد کنید"
+            } else {
+                voicePlayer.clearMediaItems()
+                audioCapture.clear()
+                try {
+                    while (isActive && selectedChannel?.url == activeChannel.url) {
+                        delay(900)
+                        val wavChunk = audioCapture.takeWavIfReady(4) ?: continue
+                        try {
+                        status = "در حال ترجمه و دوبله فارسی: ${activeChannel.name}"
+                        val result = withContext(Dispatchers.IO) {
+                            callWorkerDub(wavChunk, aiKey, dubVoice)
+                        }
+                        if (result.translatedText.isNotBlank()) {
+                            aiOutput = result.translatedText
+                        }
+                        if (result.audioBytes.isNotEmpty()) {
+                            val playable = ensureWav(result.audioBytes, result.audioMimeType)
+                            val audioFile = java.io.File(
+                                context.cacheDir,
+                                "safa_live_${System.currentTimeMillis()}.wav"
+                            )
+                            audioFile.writeBytes(playable)
+                            val item = MediaItem.fromUri(android.net.Uri.fromFile(audioFile))
+                            val wasIdle = voicePlayer.playbackState == Player.STATE_IDLE ||
+                                voicePlayer.playbackState == Player.STATE_ENDED
+                            voicePlayer.addMediaItem(item)
+                            voicePlayer.volume = dubVolume
+                            if (wasIdle) {
+                                voicePlayer.seekToDefaultPosition(voicePlayer.mediaItemCount - 1)
+                                voicePlayer.prepare()
+                                voicePlayer.playWhenReady = true
+                            }
+                            if (reduceOriginalDuringDub) player.volume = channelVolume * 0.16f
+                        }
+                        status = "دوبله فارسی فعال · ${activeChannel.name}"
+                    } catch (e: Exception) {
+                        status = "خطای دوبله زنده: ${e.message ?: "اتصال Gemini را بررسی کنید"}"
+                            delay(1800)
+                        }
+                    }
+                } finally {
+                    voicePlayer.stop()
+                    voicePlayer.clearMediaItems()
+                    player.volume = channelVolume
+                }
             }
         }
     }
@@ -574,12 +678,39 @@ private fun SafaScreen() {
                             modifier = Modifier.fillMaxWidth().weight(1f)
                         )
                         Text(playerStatus, color = Crystal, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = liveDubEnabled,
+                                onClick = { liveDubEnabled = !liveDubEnabled },
+                                label = { Text(if (liveDubEnabled) "دوبله خودکار روشن" else "دوبله خودکار خاموش") }
+                            )
+                            FilterChip(selected = dubVoice == "Kore", onClick = { dubVoice = "Kore" }, label = { Text("صدای زن") })
+                            FilterChip(selected = dubVoice == "Charon", onClick = { dubVoice = "Charon" }, label = { Text("صدای مرد") })
+                        }
+                        if (aiOutput.isNotBlank() && liveDubEnabled) {
+                            Text(
+                                aiOutput.take(350),
+                                color = Crystal,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
                         Text("صدای شبکه: ${(channelVolume * 100).toInt()}٪", color = Gold, modifier = Modifier.padding(horizontal = 10.dp))
                         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
-                            Slider(value = channelVolume, onValueChange = { channelVolume = it; player.volume = it }, valueRange = 0f..1f, modifier = Modifier.fillMaxWidth().height(22.dp).padding(horizontal = 12.dp).graphicsLayer { scaleY = 0.62f })
+                            Slider(value = channelVolume, onValueChange = {
+                            channelVolume = it
+                            player.volume = if (reduceOriginalDuringDub && voicePlayer.isPlaying) it * 0.16f else it
+                        }, valueRange = 0f..1f, modifier = Modifier.fillMaxWidth().height(22.dp).padding(horizontal = 12.dp).graphicsLayer { scaleY = 0.62f })
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(checked = reduceOriginalDuringDub, onCheckedChange = { reduceOriginalDuringDub = it })
+                            Checkbox(checked = reduceOriginalDuringDub, onCheckedChange = {
+                                reduceOriginalDuringDub = it
+                                player.volume = if (it && voicePlayer.isPlaying) channelVolume * 0.16f else channelVolume
+                            })
                             Text("کم‌کردن صدای شبکه هنگام دوبله", color = Crystal)
                         }
                         Text("صدای دوبله: ${(dubVolume * 100).toInt()}٪", color = Gold, modifier = Modifier.padding(horizontal = 10.dp))
@@ -634,21 +765,6 @@ private fun SafaScreen() {
 
         if (selectedChannel != null && fullscreen) {
             val activePlayer = player
-            DisposableEffect(fullscreen) {
-                val decor = (context as? Activity)?.window?.decorView
-                val immersiveFlags = (android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or
-                    android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-                    android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
-                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
-                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
-                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
-                decor?.systemUiVisibility = immersiveFlags
-                val listener = android.view.ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
-                    if (hasFocus) decor?.systemUiVisibility = immersiveFlags
-                }
-                decor?.viewTreeObserver?.addOnWindowFocusChangeListener(listener)
-                onDispose { decor?.viewTreeObserver?.removeOnWindowFocusChangeListener(listener) }
-            }
             Box(Modifier.fillMaxSize().background(Color.Black)) {
                 AndroidView(
                     factory = { viewContext ->
@@ -800,41 +916,186 @@ private suspend fun downloadM3u(address: String): List<TVChannel> = withContext(
     }
 }
 
-
-private fun parseWorkerJson(response: String, code: Int, action: String): JSONObject {
-    val trimmed = response.trim()
-    if (!trimmed.startsWith("{")) {
-        val preview = trimmed.take(160).replace("\n", " ")
-        throw IllegalStateException("پاسخ سرور JSON نیست (HTTP $code): $preview")
-    }
-    val result = try { JSONObject(trimmed) } catch (e: Exception) {
-        throw IllegalStateException("پاسخ JSON سرور خراب است (HTTP $code): ${e.message}")
-    }
-    if (code !in 200..299 || !result.optBoolean("success")) {
-        throw IllegalStateException(result.optString("error", "$action ناموفق بود (HTTP $code)"))
-    }
-    return result
-}
-
-private fun callWorkerGenerate(input: String, apiKey: String): String = workerTextRequest("/generate", input, apiKey)
-
-private fun workerTextRequest(path: String, input: String, apiKey: String): String {
-    val connection = (URL("$WORKER_URL$path").openConnection() as HttpURLConnection).apply {
-        requestMethod = "POST"; connectTimeout = 20000; readTimeout = 90000; doOutput = true
-        setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-        setRequestProperty("Accept", "application/json")
+private suspend fun callGemini(apiKey: String, prompt: String): String = withContext(Dispatchers.IO) {
+    val safeKey = java.net.URLEncoder.encode(apiKey.trim(), "UTF-8")
+    val endpoint = URL(
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=$safeKey"
+    )
+    val connection = (endpoint.openConnection() as HttpURLConnection).apply {
+        requestMethod = "POST"
+        connectTimeout = 20000
+        readTimeout = 30000
+        doOutput = true
+        setRequestProperty("Content-Type", "application/json; charset=utf-8")
     }
     try {
-        val body = JSONObject().put("text", input).put("api_key", apiKey)
+        val body = JSONObject()
+            .put(
+                "contents",
+                org.json.JSONArray().put(
+                    JSONObject().put(
+                        "parts",
+                        org.json.JSONArray().put(JSONObject().put("text", prompt))
+                    )
+                )
+            )
+            .toString()
+        connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        val stream = if (connection.responseCode in 200..299) connection.inputStream else connection.errorStream
+        val response = stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        if (connection.responseCode !in 200..299) {
+            val message = JSONObject(response).optJSONObject("error")?.optString("message")
+            throw IllegalStateException(message ?: "HTTP ${connection.responseCode}")
+        }
+        val root = JSONObject(response)
+        val parts = root.optJSONArray("candidates")
+            ?.optJSONObject(0)
+            ?.optJSONObject("content")
+            ?.optJSONArray("parts")
+            ?: throw IllegalStateException("Gemini پاسخ متنی برنگرداند: $response")
+        val text = buildString {
+            for (i in 0 until parts.length()) {
+                val partText = parts.optJSONObject(i)?.optString("text").orEmpty()
+                if (partText.isNotBlank()) append(partText)
+            }
+        }.trim()
+        if (text.isBlank()) throw IllegalStateException("پاسخ Gemini خالی است")
+        text
+    } finally {
+        connection.disconnect()
+    }
+}
+
+
+private data class LiveDubResult(
+    val translatedText: String,
+    val audioBytes: ByteArray,
+    val audioMimeType: String
+)
+
+private fun callWorkerDub(wavBytes: ByteArray, apiKey: String, voice: String): LiveDubResult {
+    val connection = (URL("$WORKER_URL/dub").openConnection() as HttpURLConnection).apply {
+        requestMethod = "POST"
+        connectTimeout = 20000
+        readTimeout = 120000
+        doOutput = true
+        setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+    }
+    try {
+        val body = JSONObject()
+            .put("audio_base64", android.util.Base64.encodeToString(wavBytes, android.util.Base64.NO_WRAP))
+            .put("mime_type", "audio/wav")
+            .put("api_key", apiKey)
+            .put("voice", voice)
         connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
         val code = connection.responseCode
         val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-        val response = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
-        val result = parseWorkerJson(response, code, "درخواست Gemini")
-        return result.optString("text").ifBlank { result.optString("generated_text") }.ifBlank {
-            throw IllegalStateException("پاسخ متنی Gemini خالی است")
+        val raw = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+            ?: throw IllegalStateException("پاسخ سرور دوبله خالی است")
+        val result = JSONObject(raw)
+        if (code !in 200..299 || !result.optBoolean("success")) {
+            throw IllegalStateException(result.optString("error", "دوبله ناموفق بود"))
         }
-    } finally { connection.disconnect() }
+        val audio = android.util.Base64.decode(result.optString("audio_base64"), android.util.Base64.DEFAULT)
+        return LiveDubResult(
+            translatedText = result.optString("translated_text"),
+            audioBytes = audio,
+            audioMimeType = result.optString("audio_mime_type", "audio/L16;rate=24000")
+        )
+    } finally {
+        connection.disconnect()
+    }
+}
+
+private class PcmCaptureBuffer {
+    private val lock = Any()
+    private val bytes = ByteArrayOutputStream()
+    private var sampleRate = 44100
+    private var channels = 2
+    private var encoding = C.ENCODING_PCM_16BIT
+
+    fun configure(sampleRateHz: Int, channelCount: Int, pcmEncoding: Int) {
+        synchronized(lock) {
+            if (sampleRate != sampleRateHz || channels != channelCount || encoding != pcmEncoding) {
+                bytes.reset()
+            }
+            sampleRate = sampleRateHz
+            channels = channelCount
+            encoding = pcmEncoding
+        }
+    }
+
+    fun append(pcm: ByteArray) {
+        if (encoding != C.ENCODING_PCM_16BIT) return
+        synchronized(lock) {
+            // سقف حافظه؛ در صورت کندی شبکه بافرهای انباشته‌شده کنار گذاشته می‌شوند.
+            if (bytes.size() + pcm.size > 8 * 1024 * 1024) bytes.reset()
+            bytes.write(pcm, 0, pcm.size)
+        }
+    }
+
+    fun clear() = synchronized(lock) { bytes.reset() }
+
+    fun takeWavIfReady(minSeconds: Int): ByteArray? = synchronized(lock) {
+        if (encoding != C.ENCODING_PCM_16BIT || sampleRate <= 0 || channels !in 1..2) return null
+        val minimum = sampleRate * channels * 2 * minSeconds
+        if (bytes.size() < minimum) return null
+        val pcm = bytes.toByteArray()
+        bytes.reset()
+        pcmToWav(pcm, sampleRate, channels)
+    }
+}
+
+@OptIn(UnstableApi::class)
+private class CaptureAudioProcessor(
+    private val capture: PcmCaptureBuffer
+) : BaseAudioProcessor() {
+    override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
+        capture.configure(
+            inputAudioFormat.sampleRate,
+            inputAudioFormat.channelCount,
+            inputAudioFormat.encoding
+        )
+        return inputAudioFormat
+    }
+
+    override fun queueInput(inputBuffer: ByteBuffer) {
+        val size = inputBuffer.remaining()
+        if (size <= 0) return
+        val copy = ByteArray(size)
+        inputBuffer.get(copy)
+        capture.append(copy)
+        val output = replaceOutputBuffer(size)
+        output.put(copy)
+        output.flip()
+    }
+}
+
+private fun pcmToWav(pcm: ByteArray, sampleRate: Int, channels: Int): ByteArray {
+    val dataSize = pcm.size
+    val byteRate = sampleRate * channels * 2
+    val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
+    header.put("RIFF".toByteArray(Charsets.US_ASCII))
+    header.putInt(36 + dataSize)
+    header.put("WAVE".toByteArray(Charsets.US_ASCII))
+    header.put("fmt ".toByteArray(Charsets.US_ASCII))
+    header.putInt(16)
+    header.putShort(1)
+    header.putShort(channels.toShort())
+    header.putInt(sampleRate)
+    header.putInt(byteRate)
+    header.putShort((channels * 2).toShort())
+    header.putShort(16)
+    header.put("data".toByteArray(Charsets.US_ASCII))
+    header.putInt(dataSize)
+    return header.array() + pcm
+}
+
+private fun ensureWav(audio: ByteArray, mimeType: String): ByteArray {
+    if (audio.size >= 12 && audio.copyOfRange(0, 4).toString(Charsets.US_ASCII) == "RIFF") return audio
+    val rate = Regex("rate=(\\d+)", RegexOption.IGNORE_CASE)
+        .find(mimeType)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 24000
+    return pcmToWav(audio, rate, 1)
 }
 
 private fun callWorkerTranslate(input: String, apiKey: String): String {
@@ -852,15 +1113,17 @@ private fun callWorkerTranslate(input: String, apiKey: String): String {
         val stream = if (code in 200..299) connection.inputStream else connection.errorStream
         val response = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
             ?: throw IllegalStateException("پاسخ سرور خالی است")
-        val result = parseWorkerJson(response, code, "ترجمه")
-        return result.optString("translated_text").takeIf { it.isNotBlank() }
-            ?: throw IllegalStateException("ترجمه خالی از سرور دریافت شد")
+        val result = JSONObject(response)
+        if (code !in 200..299 || !result.optBoolean("success")) {
+            throw IllegalStateException(result.optString("error", "ترجمه ناموفق بود"))
+        }
+        return result.getString("translated_text")
     } finally {
         connection.disconnect()
     }
 }
 
-private fun callWorkerSpeech(input: String, apiKey: String): ByteArray {
+private fun callWorkerSpeech(input: String, apiKey: String, voice: String = "Kore"): ByteArray {
     val connection = (URL("$WORKER_URL/speech").openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"
         connectTimeout = 20000
@@ -869,13 +1132,16 @@ private fun callWorkerSpeech(input: String, apiKey: String): ByteArray {
         setRequestProperty("Content-Type", "application/json; charset=UTF-8")
     }
     try {
-        val body = JSONObject().put("text", input).put("api_key", apiKey)
+        val body = JSONObject().put("text", input).put("api_key", apiKey).put("voice", voice)
         connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
         val code = connection.responseCode
         val stream = if (code in 200..299) connection.inputStream else connection.errorStream
         val response = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
             ?: throw IllegalStateException("پاسخ صوتی سرور خالی است")
-        val result = parseWorkerJson(response, code, "تولید صدا")
+        val result = JSONObject(response)
+        if (code !in 200..299 || !result.optBoolean("success")) {
+            throw IllegalStateException(result.optString("error", "تولید صدا ناموفق بود"))
+        }
         val audio = android.util.Base64.decode(
             result.getString("audio_base64"),
             android.util.Base64.DEFAULT
