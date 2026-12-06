@@ -202,4 +202,242 @@ async function transcribeAudio(audioBase64, mimeType, apiKey) {
         parts: [
           {
             text:
-              "گفتار داخل فایل صوتی را دقیق و به زبان
+              "گفتار داخل فایل صوتی را دقیق و به زبان اصلی پیاده‌سازی کن. " +
+              "فقط متن گفتار را بنویس؛ توضیح، ترجمه یا برچسب اضافه نکن.",
+          },
+          {
+            inlineData: {
+              mimeType: allowedMime,
+              data: audio,
+            },
+          },
+        ],
+      }],
+      generationConfig: { temperature: 0.1 },
+    },
+    apiKey
+  );
+
+  const transcript = getText(result);
+
+  if (!transcript) {
+    throw new Error("گفتاری از فایل صوتی تشخیص داده نشد.");
+  }
+
+  return transcript;
+}
+
+async function getChannels(url) {
+  const type = url.searchParams.get("type") || "countries";
+  const code = (url.searchParams.get("code") || "fas").toLowerCase();
+
+  if (!["countries", "languages"].includes(type)) {
+    throw new Error("نوع فهرست شبکه معتبر نیست.");
+  }
+
+  if (!/^[a-z]{2,3}$/.test(code)) {
+    throw new Error("کد کشور یا زبان معتبر نیست.");
+  }
+
+  const playlistUrl = `${IPTV_BASE}/${type}/${code}.m3u`;
+
+  const response = await fetch(playlistUrl, {
+    headers: {
+      "User-Agent": `SAFA-TV/${VERSION}`,
+    },
+    cf: {
+      cacheTtl: 300,
+      cacheEverything: true,
+    },
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      `دریافت فهرست شبکه‌ها ناموفق بود (HTTP ${response.status}).`
+    );
+  }
+
+  const playlist = await response.text();
+
+  if (!playlist.trim().startsWith("#EXTM3U")) {
+    throw new Error("فهرست دریافتی قالب M3U معتبر ندارد.");
+  }
+
+  return new Response(playlist, {
+    status: 200,
+    headers: {
+      ...CORS_HEADERS,
+      "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
+      "Cache-Control": "public, max-age=300",
+    },
+  });
+}
+
+async function handleTranslate(body, env) {
+  const translated = await translateText(
+    body.text || "",
+    getApiKey(body, env)
+  );
+
+  return json({
+    success: true,
+    translated_text: translated,
+    provider: "gemini",
+    version: VERSION,
+  });
+}
+
+async function handleSpeech(body, env) {
+  const audio = await speechText(
+    body.text || "",
+    getApiKey(body, env)
+  );
+
+  return json({
+    success: true,
+    ...audio,
+    provider: "gemini",
+    version: VERSION,
+  });
+}
+
+async function handleTranscribe(body, env) {
+  const transcript = await transcribeAudio(
+    body.audio_base64,
+    body.mime_type || "audio/wav",
+    getApiKey(body, env)
+  );
+
+  return json({
+    success: true,
+    original_text: transcript,
+    version: VERSION,
+  });
+}
+
+async function handleDub(body, env) {
+  const apiKey = getApiKey(body, env);
+
+  const originalText = await transcribeAudio(
+    body.audio_base64,
+    body.mime_type || "audio/wav",
+    apiKey
+  );
+
+  const translatedText = await translateText(
+    originalText,
+    apiKey
+  );
+
+  const audio = await speechText(
+    translatedText,
+    apiKey
+  );
+
+  return json({
+    success: true,
+    original_text: originalText,
+    translated_text: translatedText,
+    ...audio,
+    provider: "gemini",
+    version: VERSION,
+  });
+}
+
+export default {
+  async fetch(request, env) {
+    if (request.method === "OPTIONS") {
+      return new Response(null, {
+        status: 204,
+        headers: CORS_HEADERS,
+      });
+    }
+
+    const url = new URL(request.url);
+    const path = url.pathname.replace(/\/+$/, "") || "/";
+
+    try {
+      if (request.method === "GET") {
+        if (path === "/" || path === "/health") {
+          return json({
+            name: "SAFA TV Backend",
+            status: "online",
+            version: VERSION,
+            provider: "Google Gemini",
+            models: {
+              text: TEXT_MODEL,
+              speech: SPEECH_MODEL,
+            },
+            endpoints: [
+              "GET /health",
+              "GET /channels?type=countries&code=de",
+              "GET /channels?type=languages&code=fas",
+              "POST /translate",
+              "POST /speech",
+              "POST /transcribe",
+              "POST /dub",
+            ],
+          });
+        }
+
+        if (path === "/channels") {
+          return await getChannels(url);
+        }
+
+        return json({
+          success: false,
+          error: "مسیر موردنظر پیدا نشد.",
+        }, 404);
+      }
+
+      if (request.method === "POST") {
+        const body = await readBody(request);
+
+        if (path === "/translate") {
+          return await handleTranslate(body, env);
+        }
+
+        if (path === "/speech") {
+          return await handleSpeech(body, env);
+        }
+
+        if (path === "/transcribe") {
+          return await handleTranscribe(body, env);
+        }
+
+        if (path === "/dub") {
+          return await handleDub(body, env);
+        }
+
+        return json({
+          success: false,
+          error: "مسیر موردنظر پیدا نشد.",
+        }, 404);
+      }
+
+      return json(
+        {
+          success: false,
+          error: "روش درخواست پشتیبانی نمی‌شود.",
+        },
+        405,
+        { Allow: "GET, POST, OPTIONS" }
+      );
+
+    } catch (error) {
+      const message = safeErrorMessage(error);
+
+      const status =
+        message.includes("کلید Gemini وارد نشده") ? 401 :
+        message.includes("حجم فایل صوتی") ? 413 :
+        message.includes("JSON معتبر") ? 400 :
+        502;
+
+      return json({
+        success: false,
+        error: message,
+        version: VERSION,
+      }, status);
+    }
+  },
+};
