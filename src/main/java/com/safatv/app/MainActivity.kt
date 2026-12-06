@@ -19,6 +19,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -160,8 +162,9 @@ class MainActivity : ComponentActivity() {
             var translatedText by remember { mutableStateOf("") }
             var m3uInput by remember { mutableStateOf("") }
 
+            // نوع داده صریح برای جلوگیری از خطاهای plus و forEachIndexed
             var m3uUrls by remember {
-                mutableStateOf(
+                mutableStateOf<List<String>>(
                     try {
                         val json = JSONArray(
                             prefs.getString("m3u_urls", "[]") ?: "[]"
@@ -170,13 +173,13 @@ class MainActivity : ComponentActivity() {
                             json.getString(index)
                         }
                     } catch (_: Exception) {
-                        emptyList()
+                        emptyList<String>()
                     }
                 )
             }
 
             var channels by remember {
-                mutableStateOf(listOf<TVChannel>())
+                mutableStateOf<List<TVChannel>>(emptyList())
             }
 
             var selectedChannel by remember {
@@ -293,7 +296,7 @@ class MainActivity : ComponentActivity() {
 
                     when (tab) {
 
-                        // ---------------- NETWORKS ----------------
+                        // شبکه‌ها
 
                         0 -> {
                             Text(
@@ -374,7 +377,6 @@ class MainActivity : ComponentActivity() {
 
                             Spacer(Modifier.height(8.dp))
 
-                            // Visible video player window
                             Card(
                                 Modifier
                                     .fillMaxWidth()
@@ -549,14 +551,14 @@ class MainActivity : ComponentActivity() {
 
                             if (adultUnlocked) {
                                 Text(
-                                    "بخش +۱۸ باز است. برای افزودن فهرست‌های مجاز از قسمت هوش مصنوعی و مدیریت M3U استفاده کنید.",
+                                    "بخش +۱۸ باز است. فقط فهرست‌های مجاز را از قسمت مدیریت M3U اضافه کنید.",
                                     color = Cyan,
                                     fontSize = 11.sp
                                 )
                             }
                         }
 
-                        // ---------------- AI AND M3U ----------------
+                        // هوش مصنوعی و فهرست‌های M3U
 
                         1 -> {
                             Column(
@@ -668,9 +670,8 @@ class MainActivity : ComponentActivity() {
 
                                 Spacer(Modifier.height(12.dp))
 
-                                // Both audio controls are now here
                                 Text(
-                                    "تنظیمات صدای شبکه: ${(channelVolume * 100).toInt()}٪",
+                                    "صدای شبکه: ${(channelVolume * 100).toInt()}٪",
                                     color = Crystal
                                 )
 
@@ -682,7 +683,7 @@ class MainActivity : ComponentActivity() {
                                 )
 
                                 Text(
-                                    "تنظیمات صدای دوبله: ${(dubVolume * 100).toInt()}٪",
+                                    "صدای دوبله: ${(dubVolume * 100).toInt()}٪",
                                     color = Cyan
                                 )
 
@@ -744,7 +745,6 @@ class MainActivity : ComponentActivity() {
                                     color = Cyan
                                 )
 
-                                // M3U manager
                                 Text(
                                     "مدیریت فهرست‌های M3U",
                                     color = Crystal,
@@ -772,14 +772,17 @@ class MainActivity : ComponentActivity() {
                                 )
 
                                 Button(
-                                    enabled = m3uInput.startsWith("https://") ||
-                                        m3uInput.startsWith("http://"),
+                                    enabled = (
+                                        m3uInput.startsWith("https://") ||
+                                        m3uInput.startsWith("http://")
+                                    ),
                                     onClick = {
                                         val address = m3uInput.trim()
 
                                         if (address.isNotBlank()) {
                                             m3uUrls =
-                                                (m3uUrls + address).distinct()
+                                                (m3uUrls.toList() + address)
+                                                    .distinct()
 
                                             prefs.edit()
                                                 .putString(
@@ -916,7 +919,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
 
-                        // ---------------- SETTINGS ----------------
+                        // تنظیمات
 
                         2 -> {
                             Column(
@@ -1050,7 +1053,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    // ---------------- CHANNEL LOADING ----------------
+    // دریافت شبکه‌ها
 
     private fun loadChannels(
         backend: String,
@@ -1067,9 +1070,7 @@ class MainActivity : ComponentActivity() {
                 "countries" to "tj"
             )
         } else {
-            listOf(
-                "countries" to code
-            )
+            listOf("countries" to code)
         }
 
         val all = mutableListOf<TVChannel>()
@@ -1122,6 +1123,8 @@ class MainActivity : ComponentActivity() {
         return unique
     }
 
+    // دریافت فهرست شخصی M3U
+
     private fun loadCustomM3U(
         address: String
     ): List<TVChannel> {
@@ -1158,6 +1161,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // تبدیل متن M3U به فهرست کانال‌ها
+
     private fun parseM3U(
         content: String,
         countryCode: String
@@ -1172,7 +1177,7 @@ class MainActivity : ComponentActivity() {
             when {
                 line.startsWith("#EXTINF", ignoreCase = true) -> {
                     val tvgName = Regex(
-                        """tvg-name="([^"]+)""""
+                        "tvg-name=\"([^\"]+)\""
                     ).find(line)?.groupValues?.getOrNull(1)
 
                     name = tvgName
@@ -1199,13 +1204,17 @@ class MainActivity : ComponentActivity() {
         return result.distinctBy { it.url }
     }
 
-    // ---------------- AI TRANSLATION ----------------
+    // ترجمه با Gemini
 
     private fun translate(
         backend: String,
         text: String,
         key: String
     ): String {
+
+        if (key.isBlank()) {
+            throw Exception("ابتدا کلید Gemini را وارد کنید.")
+        }
 
         val connection = URL(
             "${backend.trimEnd('/')}/translate"
@@ -1241,12 +1250,12 @@ class MainActivity : ComponentActivity() {
                 else
                     connection.errorStream
 
-            val result = stream.bufferedReader().use {
+            val result = stream?.bufferedReader()?.use {
                 it.readText()
-            }
+            } ?: ""
 
             if (code !in 200..299) {
-                throw Exception(result)
+                throw Exception("خطای سرور ترجمه: $result")
             }
 
             val json = JSONObject(result)
@@ -1264,7 +1273,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    // ---------------- SPEECH ----------------
+    // تولید صدای دوبله از سرور
 
     private fun generateSpeech(
         backend: String,
@@ -1314,10 +1323,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // پخش صدای دوبله
+
     private fun playDub(
         audio: ByteArray,
         volume: Float
     ) {
+        if (audio.isEmpty()) {
+            throw Exception("فایل صوتی خالی دریافت شد.")
+        }
+
         val file = java.io.File(
             cacheDir,
             "safa_voice.mp3"
@@ -1343,7 +1358,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    // ---------------- VIDEO PLAYER ----------------
+    // پخش شبکه تلویزیونی
 
     private fun playChannel(
         url: String,
