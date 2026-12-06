@@ -175,6 +175,10 @@ private fun SafaScreen() {
     var aiInput by remember { mutableStateOf("") }
     var aiOutput by remember { mutableStateOf("") }
     var aiBusy by remember { mutableStateOf(false) }
+    var geminiConnected by remember { mutableStateOf<Boolean?>(null) }
+    var channelVolume by remember { mutableFloatStateOf(1f) }
+    var dubVolume by remember { mutableFloatStateOf(1f) }
+    var reduceOriginalDuringDub by remember { mutableStateOf(true) }
 
     var ttsLanguageReady by remember { mutableStateOf(false) }
     val player = remember { ExoPlayer.Builder(context).build() }
@@ -267,7 +271,27 @@ private fun SafaScreen() {
         if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
             tts.setLanguage(Locale.getDefault())
         }
+        tts.setSpeechRate(1.0f)
         tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "safa_tts")
+    }
+
+    fun checkGemini() {
+        if (aiKey.isBlank()) {
+            geminiConnected = false
+            status = "کلید Gemini را وارد و ذخیره کنید"
+            return
+        }
+        aiBusy = true
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) { callGemini(aiKey, "فقط بنویس: متصل") }
+                geminiConnected = result.isNotBlank()
+                status = if (geminiConnected == true) "اتصال Gemini برقرار است" else "پاسخ Gemini خالی است"
+            } catch (e: Exception) {
+                geminiConnected = false
+                status = "اتصال Gemini ناموفق: ${e.message ?: "خطای نامشخص"}"
+            } finally { aiBusy = false }
+        }
     }
 
     fun loadCountry(country: Country) {
@@ -343,12 +367,16 @@ private fun SafaScreen() {
         }
         aiBusy = true
         scope.launch {
-            val answer = withContext(Dispatchers.IO) {
-                try { callWorkerTranslate(aiInput, aiKey) }
-                catch (e: Exception) { "خطا در ترجمه: ${e.message ?: "نامشخص"}" }
-            }
-            aiOutput = answer
-            aiBusy = false
+            try {
+                // ترجمه مستقیم با همان کلید Gemini؛ به قرارداد نامشخص Worker وابسته نیست.
+                aiOutput = withContext(Dispatchers.IO) {
+                    callGemini(aiKey, "متن زیر را دقیق و روان به فارسی ترجمه کن. فقط ترجمه را برگردان:\n$aiInput")
+                }
+                status = "ترجمه با Gemini انجام شد"
+            } catch (e: Exception) {
+                geminiConnected = false
+                status = "خطای ترجمه Gemini: ${e.message ?: "نامشخص"}"
+            } finally { aiBusy = false }
         }
     }
 
@@ -364,28 +392,32 @@ private fun SafaScreen() {
         aiBusy = true
         scope.launch {
             try {
-                val audio = withContext(Dispatchers.IO) {
-                    callWorkerSpeech(aiOutput, aiKey)
-                }
-                val audioFile = java.io.File(context.cacheDir, "safa_voice.mp3")
-                audioFile.writeBytes(audio)
-                voicePlayer.setMediaItem(MediaItem.fromUri(android.net.Uri.fromFile(audioFile)))
-                voicePlayer.prepare()
-                voicePlayer.volume = 1f
-                voicePlayer.playWhenReady = true
-                // پایین آوردن صدای کانال فقط هنگام پخش صدای ترجمه
-                player.volume = 0.12f
-                voicePlayer.addListener(object : Player.Listener {
-                    override fun onPlaybackStateChanged(state: Int) {
-                        if (state == Player.STATE_ENDED) {
-                            player.volume = 1f
-                            voicePlayer.removeListener(this)
+                try {
+                    val audio = withContext(Dispatchers.IO) { callWorkerSpeech(aiOutput, aiKey) }
+                    val audioFile = java.io.File(context.cacheDir, "safa_voice.mp3")
+                    audioFile.writeBytes(audio)
+                    voicePlayer.setMediaItem(MediaItem.fromUri(android.net.Uri.fromFile(audioFile)))
+                    voicePlayer.prepare()
+                    voicePlayer.volume = dubVolume
+                    voicePlayer.playWhenReady = true
+                    if (reduceOriginalDuringDub) player.volume = channelVolume * 0.12f
+                    voicePlayer.addListener(object : Player.Listener {
+                        override fun onPlaybackStateChanged(state: Int) {
+                            if (state == Player.STATE_ENDED) {
+                                player.volume = channelVolume
+                                voicePlayer.removeListener(this)
+                            }
                         }
-                    }
-                })
-                status = "صدای ترجمه در حال پخش است"
+                    })
+                    status = "صدای ترجمه در حال پخش است"
+                } catch (_: Exception) {
+                    // پشتیبان آفلاین: موتور گفتار فارسی خود اندروید
+                    player.volume = channelVolume
+                    speak(aiOutput)
+                    status = "پخش با موتور گفتار دستگاه انجام شد؛ سرویس صوتی Worker در دسترس نیست"
+                }
             } catch (e: Exception) {
-                player.volume = 1f
+                player.volume = channelVolume
                 status = "خطای تولید صدا: ${e.message ?: "نامشخص"}"
             } finally {
                 aiBusy = false
@@ -413,7 +445,17 @@ private fun SafaScreen() {
                     Text("GLOBAL TELEVISION", color = Gold, style = MaterialTheme.typography.labelSmall)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { showAi = true }) { Text("هوش مصنوعی") }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Button(onClick = { showAi = true }) { Text("هوش مصنوعی") }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(9.dp).background(
+                                if (geminiConnected == true) Color(0xFF35D07F) else if (geminiConnected == false) Color(0xFFFF5252) else Gold,
+                                RoundedCornerShape(50)
+                            ))
+                            Spacer(Modifier.width(5.dp))
+                            Text(if (geminiConnected == true) "Gemini متصل" else if (geminiConnected == false) "Gemini قطع" else "Gemini بررسی‌نشده", color = Crystal, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
                     OutlinedButton(onClick = { showPlaylist = true }) { Text("افزودن لیست") }
                 }
             }
@@ -446,13 +488,21 @@ private fun SafaScreen() {
 
             if (!showAdult) {
                 Spacer(Modifier.height(8.dp))
-                Text("کشورها", color = Gold, fontWeight = FontWeight.Bold)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("کشورها", color = Gold, fontWeight = FontWeight.Bold)
+                    OutlinedButton(onClick = { loadCountry(selectedCountry) }, enabled = !loading) { Text("⟳ به‌روزرسانی کانال‌ها") }
+                }
                 androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(countries) { country ->
                         FilterChip(
                             selected = selectedCountry.code == country.code,
                             onClick = { loadCountry(country) },
-                            label = { Text(country.name) }
+                            label = { Text("${flagFor(country.code)}  ${country.name}") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = Color(0xFF244B65),
+                                selectedLabelColor = Gold,
+                                labelColor = Crystal
+                            )
                         )
                     }
                 }
@@ -500,7 +550,15 @@ private fun SafaScreen() {
                             },
                             modifier = Modifier.fillMaxWidth().weight(1f)
                         )
-                        Text(playerStatus, color = Crystal, modifier = Modifier.padding(10.dp))
+                        Text(playerStatus, color = Crystal, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                        Text("صدای شبکه: ${(channelVolume * 100).toInt()}٪", color = Gold, modifier = Modifier.padding(horizontal = 10.dp))
+                        Slider(value = channelVolume, onValueChange = { channelVolume = it; player.volume = it }, valueRange = 0f..1f, modifier = Modifier.padding(horizontal = 10.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = reduceOriginalDuringDub, onCheckedChange = { reduceOriginalDuringDub = it })
+                            Text("کم‌کردن صدای شبکه هنگام دوبله", color = Crystal)
+                        }
+                        Text("صدای دوبله: ${(dubVolume * 100).toInt()}٪", color = Gold, modifier = Modifier.padding(horizontal = 10.dp))
+                        Slider(value = dubVolume, onValueChange = { dubVolume = it; voicePlayer.volume = it }, valueRange = 0f..1f, modifier = Modifier.padding(horizontal = 10.dp))
                     }
                 }
             } else {
@@ -563,8 +621,17 @@ private fun SafaScreen() {
                         )
                         Button(onClick = {
                             prefs.edit().putString("gemini_key", aiKey).apply()
-                            status = "کلید Gemini روی این دستگاه ذخیره شد"
-                        }, modifier = Modifier.fillMaxWidth()) { Text("ذخیره کلید") }
+                            geminiConnected = null
+                            status = "کلید ذخیره شد؛ در حال بررسی اتصال..."
+                            checkGemini()
+                        }, modifier = Modifier.fillMaxWidth()) { Text("ذخیره کلید و بررسی اتصال") }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(11.dp).background(if (geminiConnected == true) Color(0xFF35D07F) else if (geminiConnected == false) Color(0xFFFF5252) else Gold, RoundedCornerShape(50)))
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (geminiConnected == true) "اتصال Gemini برقرار است" else if (geminiConnected == false) "اتصال Gemini ناموفق است" else "وضعیت اتصال بررسی نشده", color = Crystal)
+                            Spacer(Modifier.weight(1f))
+                            TextButton(onClick = { checkGemini() }, enabled = !aiBusy) { Text("آزمایش") }
+                        }
                         OutlinedTextField(
                             value = aiInput,
                             onValueChange = { aiInput = it },
@@ -621,8 +688,14 @@ private fun SafaScreen() {
     }
 }
 
+private fun flagFor(code: String): String {
+    if (code == "fas") return "🌐"
+    val normalized = if (code == "gb") "gb" else code
+    return normalized.uppercase(Locale.ROOT).map { ch -> String(Character.toChars(0x1F1E6 + ch.code - 65)) }.joinToString("")
+}
+
 @Composable
-private fun GlassBrush() = Brush.horizontalGradient(listOf(Color(0xCC123B59), Color(0xCC0A2039)))
+private fun GlassBrush() = Brush.horizontalGradient(listOf(Color(0xDD17435C), Color(0xDD6C5527), Color(0xDD0A2039)))
 
 private suspend fun downloadM3u(address: String): List<TVChannel> = withContext(Dispatchers.IO) {
     val connection = (URL(address).openConnection() as HttpURLConnection).apply {
@@ -660,7 +733,7 @@ private suspend fun downloadM3u(address: String): List<TVChannel> = withContext(
 
 private suspend fun callGemini(apiKey: String, prompt: String): String = withContext(Dispatchers.IO) {
     val endpoint = URL(
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=$apiKey"
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=$apiKey"
     )
     val connection = (endpoint.openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"
