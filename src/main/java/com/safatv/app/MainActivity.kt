@@ -32,8 +32,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -49,9 +47,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.util.Locale
 
 private val Navy = Color(0xFF041321)
@@ -128,7 +128,6 @@ class MainActivity : ComponentActivity() {
 private fun SafaScreen() {
 
     val context = LocalContext.current
-    val activity = context as? Activity
     val scope = rememberCoroutineScope()
 
     val prefs = remember {
@@ -198,10 +197,6 @@ private fun SafaScreen() {
         mutableStateOf(false)
     }
 
-    var zoomed by remember {
-        mutableStateOf(false)
-    }
-
     var playlistUrl by remember {
         mutableStateOf("")
     }
@@ -232,7 +227,6 @@ private fun SafaScreen() {
         mutableIntStateOf(0)
     }
 
-    // پخش‌کننده و تنظیمات اینترنت
     val exoPlayer = remember {
 
         val httpFactory =
@@ -354,10 +348,10 @@ private fun SafaScreen() {
     fun closePlayer() {
 
         fullScreen = false
-        zoomed = false
 
         exoPlayer.pause()
         exoPlayer.stop()
+        exoPlayer.clearMediaItems()
 
         selectedChannel = null
         retryCount = 0
@@ -369,6 +363,7 @@ private fun SafaScreen() {
 
         adultUnlocked = false
         adultPassword = ""
+        adultPlaylist = ""
         adultChannels = emptyList()
         showAdult = false
     }
@@ -396,9 +391,7 @@ private fun SafaScreen() {
 
                 MediaItem.Builder()
                     .setUri(channel.url)
-                    .setMimeType(
-                        MimeTypes.APPLICATION_M3U8
-                    )
+                    .setMimeType(MimeTypes.APPLICATION_M3U8)
                     .build()
 
             } else {
@@ -444,264 +437,4 @@ private fun SafaScreen() {
                 "شبکه‌ای دریافت نشد؛ اتصال اینترنت را بررسی کنید"
             } else {
                 "${result.size} شبکه دریافت شد"
-            }
-        }
-    }
-
-    fun addPlaylist(address: String) {
-
-        if (
-            !address.startsWith("https://") &&
-            !address.startsWith("http://")
-        ) {
-            status = "آدرس فهرست معتبر نیست"
-            return
-        }
-
-        loading = true
-        status = "در حال دریافت فهرست..."
-
-        scope.launch {
-
-            val result = withContext(Dispatchers.IO) {
-                try {
-                    downloadM3u(address)
-                } catch (e: Exception) {
-                    emptyList()
-                }
-            }
-
-            channels =
-                (channels + result).distinctBy { it.url }
-
-            loading = false
-            showPlaylist = false
-
-            status = if (result.isEmpty()) {
-                "فهرست خالی است یا قابل دریافت نیست"
-            } else {
-                "${result.size} شبکه اضافه شد"
-            }
-        }
-    }
-
-    fun addAdultPlaylist(address: String) {
-
-        if (
-            !address.startsWith("https://") &&
-            !address.startsWith("http://")
-        ) {
-            status = "آدرس فهرست معتبر نیست"
-            return
-        }
-
-        loading = true
-
-        status =
-            "در حال دریافت فهرست مجاز بزرگسالان..."
-
-        scope.launch {
-
-            val result = withContext(Dispatchers.IO) {
-                try {
-                    downloadM3u(address)
-                } catch (e: Exception) {
-                    emptyList()
-                }
-            }
-
-            adultChannels = result
-            loading = false
-
-            status = if (result.isEmpty()) {
-                "فهرست خالی است یا قابل دریافت نیست"
-            } else {
-                "${result.size} شبکه دریافت شد"
-            }
-        }
-    }
-
-    fun askGemini() {
-
-        if (aiKey.isBlank()) {
-            aiOutput =
-                "ابتدا کلید API گوگل Gemini را وارد کنید."
-            return
-        }
-
-        if (aiInput.isBlank()) return
-
-        aiBusy = true
-        aiOutput = ""
-
-        scope.launch {
-
-            val answer = withContext(Dispatchers.IO) {
-                try {
-                    callGemini(aiKey, aiInput)
-                } catch (e: Exception) {
-                    "خطا در ارتباط با Gemini: ${e.message}"
-                }
-            }
-
-            aiOutput = answer
-            aiBusy = false
-        }
-    }
-
-    fun speak(text: String) {
-
-        if (text.isBlank()) return
-
-        if (!ttsReady) {
-            status = "موتور گفتار آماده نیست"
-            return
-        }
-
-        val language =
-            tts.setLanguage(Locale("fa", "IR"))
-
-        if (
-            language == TextToSpeech.LANG_MISSING_DATA ||
-            language == TextToSpeech.LANG_NOT_SUPPORTED
-        ) {
-            status =
-                "زبان فارسی در موتور گفتار دستگاه پشتیبانی نمی‌شود"
-            return
-        }
-
-        tts.speak(
-            text,
-            TextToSpeech.QUEUE_FLUSH,
-            null,
-            "safa_voice"
-        )
-    }
-
-    val speechLauncher =
-        rememberLauncherForActivityResult(
-            ActivityResultContracts.StartActivityForResult()
-        ) { result ->
-
-            val words =
-                result.data?.getStringArrayListExtra(
-                    RecognizerIntent.EXTRA_RESULTS
-                )
-
-            if (!words.isNullOrEmpty()) {
-                aiInput = words.first()
-            }
-        }
-
-    fun startVoiceInput() {
-
-        try {
-
-            val intent = Intent(
-                RecognizerIntent.ACTION_RECOGNIZE_SPEECH
-            ).apply {
-
-                putExtra(
-                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-                )
-
-                putExtra(
-                    RecognizerIntent.EXTRA_LANGUAGE,
-                    "fa-IR"
-                )
-
-                putExtra(
-                    RecognizerIntent.EXTRA_PROMPT,
-                    "صحبت کنید"
-                )
-            }
-
-            speechLauncher.launch(intent)
-
-        } catch (e: Exception) {
-
-            status =
-                "تشخیص گفتار در این دستگاه در دسترس نیست"
-        }
-    }
-
-    // دریافت خودکار شبکه‌های فارسی
-    LaunchedEffect(Unit) {
-        loadCountry(countries.first())
-    }
-
-    // مدیریت دکمه برگشت گوشی
-    BackHandler(
-        enabled =
-            fullScreen ||
-            selectedChannel != null ||
-            showAi ||
-            showPlaylist ||
-            showAdult
-    ) {
-
-        when {
-
-            fullScreen -> {
-                fullScreen = false
-            }
-
-            showAdult -> {
-                lockAdultSection()
-            }
-
-            showAi -> {
-                showAi = false
-            }
-
-            showPlaylist -> {
-                showPlaylist = false
-            }
-
-            selectedChannel != null -> {
-                closePlayer()
-            }
-        }
-    }
-
-    val visibleChannels = channels.filter {
-
-        it.name.contains(
-            search,
-            ignoreCase = true
-        ) || it.group.contains(
-            search,
-            ignoreCase = true
-        )
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        Color(0xFF061A2B),
-                        Navy,
-                        Color(0xFF020A12)
-                    )
-                )
-            )
-    ) {
-
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(12.dp)
-        ) {
-
-            // سربرگ اصلی
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(
-                                Color(0xFF123B59),
-                                Color(0
+           
