@@ -1,15 +1,14 @@
 package com.safatv.app
 
-import android.Manifest
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ActivityInfo
-import android.content.pm.PackageManager
-import android.media.MediaRecorder
 import android.os.Bundle
-import android.util.Base64
-import android.view.View
-import android.widget.Toast
+import android.speech.RecognizerIntent
+import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -19,1843 +18,1107 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.ContextCompat
-import androidx.lifecycle.lifecycleScope
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.media3.common.MediaItem
-import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Locale
 
-private const val DEFAULT_BACKEND =
-    "https://safa-tv.reza1400sho1400.workers.dev"
-
-private val Navy = Color(0xFF061426)
-private val Panel = Color(0xFF102B49)
+private val Navy = Color(0xFF041321)
+private val Panel = Color(0xFF102B43)
+private val Blue = Color(0xFF55C8FF)
 private val Crystal = Color(0xFFBDEFFF)
-private val Cyan = Color(0xFF8FE8FF)
-private val White = Color.White
+private val Gold = Color(0xFFFFD978)
 
-enum class GeminiStatus {
-    UNKNOWN,
-    CONNECTING,
-    CONNECTED,
-    ERROR
-}
+private const val BACKEND_URL =
+    "https://safa-tv.reza1400sho1400.workers.dev"
 
 data class TVChannel(
     val name: String,
     val url: String,
-    val country: String
+    val group: String = ""
 )
 
 data class Country(
     val name: String,
-    val code: String,
-    val flag: String,
-    val type: String = "countries"
+    val code: String
 )
 
 private val countries = listOf(
-    Country("فارسی", "fas", "🌐", "languages"),
-    Country("ایران", "ir", "🇮🇷"),
-    Country("افغانستان", "af", "🇦🇫"),
-    Country("تاجیکستان", "tj", "🇹🇯"),
-    Country("آمریکا", "us", "🇺🇸"),
-    Country("کانادا", "ca", "🇨🇦"),
-    Country("انگلستان", "gb", "🇬🇧"),
-    Country("آلمان", "de", "🇩🇪"),
-    Country("فرانسه", "fr", "🇫🇷"),
-    Country("اسپانیا", "es", "🇪🇸"),
-    Country("ایتالیا", "it", "🇮🇹"),
-    Country("روسیه", "ru", "🇷🇺"),
-    Country("ترکیه", "tr", "🇹🇷"),
-    Country("عراق", "iq", "🇮🇶"),
-    Country("امارات", "ae", "🇦🇪"),
-    Country("پاکستان", "pk", "🇵🇰"),
-    Country("هند", "in", "🇮🇳"),
-    Country("چین", "cn", "🇨🇳"),
-    Country("ژاپن", "jp", "🇯🇵"),
-    Country("کره جنوبی", "kr", "🇰🇷"),
-    Country("مالزی", "my", "🇲🇾"),
-    Country("استرالیا", "au", "🇦🇺"),
-    Country("برزیل", "br", "🇧🇷"),
-    Country("مکزیک", "mx", "🇲🇽"),
-    Country("هلند", "nl", "🇳🇱"),
-    Country("سوئیس", "ch", "🇨🇭"),
-    Country("سوئد", "se", "🇸🇪"),
-    Country("نروژ", "no", "🇳🇴"),
-    Country("مصر", "eg", "🇪🇬"),
-    Country("مراکش", "ma", "🇲🇦"),
-    Country("سنگاپور", "sg", "🇸🇬"),
-    Country("نیوزیلند", "nz", "🇳🇿"),
-    Country("آفریقای جنوبی", "za", "🇿🇦")
+    Country("شبکه‌های فارسی", "fas"),
+    Country("ایران", "ir"),
+    Country("افغانستان", "af"),
+    Country("تاجیکستان", "tj"),
+    Country("آمریکا", "us"),
+    Country("انگلستان", "gb"),
+    Country("آلمان", "de"),
+    Country("فرانسه", "fr"),
+    Country("ترکیه", "tr"),
+    Country("عراق", "iq"),
+    Country("امارات", "ae"),
+    Country("کانادا", "ca"),
+    Country("استرالیا", "au"),
+    Country("ایتالیا", "it"),
+    Country("روسیه", "ru"),
+    Country("ژاپن", "jp"),
+    Country("کره جنوبی", "kr"),
+    Country("پاکستان", "pk"),
+    Country("هند", "in"),
+    Country("چین", "cn"),
+    Country("مالزی", "my"),
+    Country("اسپانیا", "es")
 )
 
 class MainActivity : ComponentActivity() {
 
-    private var channelPlayer: ExoPlayer? = null
-    private var recorder: MediaRecorder? = null
-    private var recordingFile: File? = null
-    private var audioPlayer: android.media.MediaPlayer? = null
-
-    private fun request(
-        address: String,
-        method: String = "GET",
-        body: String? = null,
-        timeout: Int = 45000
-    ): ByteArray {
-
-        val connection =
-            URL(address).openConnection() as HttpURLConnection
-
-        try {
-            connection.requestMethod = method
-            connection.connectTimeout = 20000
-            connection.readTimeout = timeout
-            connection.setRequestProperty("Accept", "*/*")
-            connection.setRequestProperty(
-                "User-Agent",
-                "SAFA-TV-Android"
-            )
-
-            if (body != null) {
-                connection.doOutput = true
-                connection.setRequestProperty(
-                    "Content-Type",
-                    "application/json; charset=utf-8"
-                )
-
-                connection.outputStream.use {
-                    it.write(body.toByteArray(Charsets.UTF_8))
-                }
-            }
-
-            val code = connection.responseCode
-
-            val stream =
-                if (code in 200..299) {
-                    connection.inputStream
-                } else {
-                    connection.errorStream
-                }
-
-            val bytes =
-                stream?.use { it.readBytes() } ?: ByteArray(0)
-
-            if (code !in 200..299) {
-                val message = try {
-                    JSONObject(
-                        String(bytes, Charsets.UTF_8)
-                    ).optString("error", "HTTP $code")
-                } catch (_: Exception) {
-                    "HTTP $code"
-                }
-
-                throw Exception(message)
-            }
-
-            return bytes
-
-        } finally {
-            connection.disconnect()
-        }
-    }
-
-    private fun backendAddress(
-        base: String,
-        path: String
-    ): String {
-        return base.trimEnd('/') + "/" + path.trimStart('/')
-    }
-
-    private fun parseM3u(
-        content: String,
-        country: String
-    ): List<TVChannel> {
-
-        val result = mutableListOf<TVChannel>()
-        var name = ""
-
-        content.lineSequence().forEach { raw ->
-
-            val line = raw.trim()
-
-            if (line.startsWith("#EXTINF", ignoreCase = true)) {
-
-                val afterComma =
-                    line.substringAfterLast(",", "").trim()
-
-                val tvgName =
-                    Regex("""tvg-name="([^"]*)"""")
-                        .find(line)
-                        ?.groupValues
-                        ?.getOrNull(1)
-
-                name = tvgName
-                    ?.takeIf { it.isNotBlank() }
-                    ?: afterComma.takeIf { it.isNotBlank() }
-                    ?: "شبکه بدون نام"
-
-            } else if (
-                line.isNotBlank() &&
-                !line.startsWith("#") &&
-                (
-                    line.startsWith("http://") ||
-                    line.startsWith("https://")
-                )
-            ) {
-
-                result.add(
-                    TVChannel(
-                        name = name.ifBlank {
-                            "شبکه ${result.size + 1}"
-                        },
-                        url = line,
-                        country = country
-                    )
-                )
-
-                name = ""
-            }
-        }
-
-        return result
-    }
-
-    private fun loadChannels(
-        base: String,
-        country: Country
-    ): List<TVChannel> {
-
-        val address = backendAddress(
-            base,
-            "channels?type=${country.type}&code=${country.code}"
-        )
-
-        var lastError: Exception? = null
-
-        repeat(3) { attempt ->
-
-            try {
-                val bytes = request(
-                    address,
-                    timeout = 60000
-                )
-
-                val text = String(
-                    bytes,
-                    Charsets.UTF_8
-                )
-
-                val channels = parseM3u(
-                    text,
-                    country.name
-                )
-
-                if (channels.isEmpty()) {
-                    throw Exception("فهرست شبکه خالی است.")
-                }
-
-                return channels
-
-            } catch (e: Exception) {
-
-                lastError = e
-
-                if (attempt < 2) {
-                    Thread.sleep(1000L * (attempt + 1))
-                }
-            }
-        }
-
-        throw lastError
-            ?: Exception("دریافت شبکه‌ها ناموفق بود.")
-    }
-
-    private fun translateText(
-        base: String,
-        text: String,
-        key: String
-    ): String {
-
-        val payload = JSONObject()
-            .put("text", text)
-            .put("api_key", key)
-
-        val response = request(
-            backendAddress(base, "translate"),
-            "POST",
-            payload.toString()
-        )
-
-        val result = JSONObject(
-            String(response, Charsets.UTF_8)
-        )
-
-        return result.optString("translated_text")
-            .takeIf { it.isNotBlank() }
-            ?: throw Exception("ترجمه خالی برگشت.")
-    }
-
-    private fun generateSpeech(
-        base: String,
-        text: String,
-        key: String
-    ): File {
-
-        val payload = JSONObject()
-            .put("text", text)
-            .put("api_key", key)
-
-        val audio = request(
-            backendAddress(base, "speech"),
-            "POST",
-            payload.toString(),
-            90000
-        )
-
-        if (audio.isEmpty()) {
-            throw Exception("فایل صوتی خالی است.")
-        }
-
-        val file = File(
-            cacheDir,
-            "safa_voice.wav"
-        )
-
-        file.writeBytes(audio)
-
-        return file
-    }
-
-    private fun dubAudio(
-        base: String,
-        file: File,
-        key: String
-    ): JSONObject {
-
-        val encoded = Base64.encodeToString(
-            file.readBytes(),
-            Base64.NO_WRAP
-        )
-
-        val payload = JSONObject()
-            .put("audio_base64", encoded)
-            .put("mime_type", "audio/mp4")
-            .put("api_key", key)
-
-        val response = request(
-            backendAddress(base, "dub"),
-            "POST",
-            payload.toString(),
-            120000
-        )
-
-        return JSONObject(
-            String(response, Charsets.UTF_8)
-        )
-    }
-
-    @androidx.annotation.OptIn(UnstableApi::class)
-    private fun playChannel(
-        url: String,
-        volume: Float
-    ): ExoPlayer {
-
-        releaseChannelPlayer()
-
-        val loadControl =
-            DefaultLoadControl.Builder()
-                .setBufferDurationsMs(
-                    30000,
-                    90000,
-                    2500,
-                    6000
-                )
-                .setPrioritizeTimeOverSizeThresholds(true)
-                .build()
-
-        val player = ExoPlayer.Builder(this)
-            .setLoadControl(loadControl)
-            .build()
-
-        player.volume = volume
-        player.setMediaItem(
-            MediaItem.fromUri(url)
-        )
-
-        player.prepare()
-        player.playWhenReady = true
-
-        channelPlayer = player
-
-        return player
-    }
-
-    private fun releaseChannelPlayer() {
-        channelPlayer?.release()
-        channelPlayer = null
-    }
-
-    private fun releaseAudioPlayer() {
-        try {
-            audioPlayer?.stop()
-        } catch (_: Exception) {
-        }
-
-        audioPlayer?.release()
-        audioPlayer = null
-    }
-
-    private fun playAudioFile(file: File) {
-
-        releaseAudioPlayer()
-
-        val player = android.media.MediaPlayer()
-        audioPlayer = player
-
-        player.setDataSource(file.absolutePath)
-
-        player.setOnPreparedListener {
-            it.start()
-        }
-
-        player.setOnCompletionListener {
-            it.release()
-
-            if (audioPlayer === it) {
-                audioPlayer = null
-            }
-        }
-
-        player.setOnErrorListener { mp, _, _ ->
-
-            mp.release()
-
-            if (audioPlayer === mp) {
-                audioPlayer = null
-            }
-
-            runOnUiThread {
-                Toast.makeText(
-                    this,
-                    "خطا در پخش صدای دوبله",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-
-            true
-        }
-
-        player.prepareAsync()
-    }
-
-    private fun startRecording() {
-
-        if (recorder != null) return
-
-        val output = File(
-            cacheDir,
-            "safa_recording.m4a"
-        )
-
-        recordingFile = output
-
-        val mediaRecorder =
-            if (android.os.Build.VERSION.SDK_INT >= 31) {
-                MediaRecorder(this)
-            } else {
-                @Suppress("DEPRECATION")
-                MediaRecorder()
-            }
-
-        try {
-
-            mediaRecorder.setAudioSource(
-                MediaRecorder.AudioSource.MIC
-            )
-
-            mediaRecorder.setOutputFormat(
-                MediaRecorder.OutputFormat.MPEG_4
-            )
-
-            mediaRecorder.setAudioEncoder(
-                MediaRecorder.AudioEncoder.AAC
-            )
-
-            mediaRecorder.setAudioSamplingRate(44100)
-            mediaRecorder.setAudioEncodingBitRate(96000)
-            mediaRecorder.setOutputFile(output.absolutePath)
-
-            mediaRecorder.prepare()
-            mediaRecorder.start()
-
-            recorder = mediaRecorder
-
-        } catch (e: Exception) {
-
-            mediaRecorder.release()
-            recorder = null
-
-            throw e
-        }
-    }
-
-    private fun stopRecording(): File {
-
-        val active = recorder
-            ?: throw Exception("ضبطی در حال انجام نیست.")
-
-        val output = recordingFile
-            ?: throw Exception("فایل ضبط پیدا نشد.")
-
-        try {
-            active.stop()
-        } catch (_: Exception) {
-
-            active.release()
-            recorder = null
-
-            throw Exception(
-                "مدت ضبط کافی نبود؛ دوباره ضبط کن."
-            )
-        }
-
-        active.release()
-        recorder = null
-
-        if (!output.exists() || output.length() < 1000) {
-            throw Exception("فایل ضبط‌شده معتبر نیست.")
-        }
-
-        return output
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // تشخیص خودکار جهت گوشی و تلویزیون
-        val isAndroidTV =
-            packageManager.hasSystemFeature(
-                PackageManager.FEATURE_LEANBACK
-            ) ||
-            packageManager.hasSystemFeature(
-                PackageManager.FEATURE_TELEVISION
-            )
-
-        requestedOrientation =
-            if (isAndroidTV) {
-                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-            } else {
-                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            }
-
-        val prefs = getSharedPreferences(
-            "safa_settings",
-            Context.MODE_PRIVATE
-        )
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
 
         setContent {
-
-            var tab by remember {
-                mutableIntStateOf(0)
-            }
-
-            var backend by remember {
-                mutableStateOf(
-                    prefs.getString(
-                        "backend",
-                        DEFAULT_BACKEND
-                    ) ?: DEFAULT_BACKEND
-                )
-            }
-
-            var apiKey by remember {
-                mutableStateOf(
-                    prefs.getString("gemini_key", "") ?: ""
-                )
-            }
-
-            var inputText by remember {
-                mutableStateOf("")
-            }
-
-            var translatedText by remember {
-                mutableStateOf("")
-            }
-
-            var originalText by remember {
-                mutableStateOf("")
-            }
-
-            var channels by remember {
-                mutableStateOf<List<TVChannel>>(emptyList())
-            }
-
-            var selectedCountry by remember {
-                mutableStateOf(countries.first())
-            }
-
-            var selectedChannel by remember {
-                mutableStateOf<TVChannel?>(null)
-            }
-
-            var playerInstance by remember {
-                mutableStateOf<ExoPlayer?>(null)
-            }
-
-            var loading by remember {
-                mutableStateOf(false)
-            }
-
-            var recording by remember {
-                mutableStateOf(false)
-            }
-
-            var status by remember {
-                mutableStateOf("به SAFA TV خوش آمدید")
-            }
-
-            var channelVolume by remember {
-                mutableFloatStateOf(0.8f)
-            }
-
-            var customM3u by remember {
-                mutableStateOf("")
-            }
-
-            var geminiStatus by remember {
-                mutableStateOf(GeminiStatus.UNKNOWN)
-            }
-
-            val permissionLauncher =
-                rememberLauncherForActivityResult(
-                    ActivityResultContracts.RequestPermission()
-                ) { granted ->
-
-                    if (granted) {
-
-                        try {
-                            startRecording()
-                            recording = true
-                            status = "ضبط صدا شروع شد"
-
-                        } catch (e: Exception) {
-                            status = e.message ?: "خطای ضبط"
-                        }
-
-                    } else {
-                        status = "اجازه میکروفون داده نشد"
-                    }
-                }
-
             MaterialTheme(
                 colorScheme = darkColorScheme(
-                    primary = Cyan,
+                    primary = Blue,
                     secondary = Crystal,
                     background = Navy,
                     surface = Panel
                 )
             ) {
+                SafaScreen()
+            }
+        }
+    }
+}
 
-                Column(
-                    Modifier
-                        .fillMaxSize()
-                        .background(Navy)
-                        .padding(12.dp)
+@Composable
+private fun SafaScreen() {
+    val context = LocalContext.current
+    val activity = context as? Activity
+    val scope = rememberCoroutineScope()
+
+    val prefs = remember {
+        context.getSharedPreferences(
+            "safa_settings",
+            Context.MODE_PRIVATE
+        )
+    }
+
+    var channels by remember {
+        mutableStateOf<List<TVChannel>>(emptyList())
+    }
+
+    var selectedCountry by remember {
+        mutableStateOf(countries.first())
+    }
+
+    var selectedChannel by remember {
+        mutableStateOf<TVChannel?>(null)
+    }
+
+    var search by remember { mutableStateOf("") }
+    var status by remember {
+        mutableStateOf("به SAFA TV خوش آمدید")
+    }
+
+    var playerStatus by remember {
+        mutableStateOf("آماده پخش")
+    }
+
+    var loading by remember { mutableStateOf(false) }
+    var showAi by remember { mutableStateOf(false) }
+    var showPlaylist by remember { mutableStateOf(false) }
+    var fullScreen by remember { mutableStateOf(false) }
+    var zoomed by remember { mutableStateOf(false) }
+
+    var playlistUrl by remember { mutableStateOf("") }
+
+    var aiKey by remember {
+        mutableStateOf(
+            prefs.getString("gemini_key", "") ?: ""
+        )
+    }
+
+    var aiInput by remember { mutableStateOf("") }
+    var aiOutput by remember { mutableStateOf("") }
+    var aiBusy by remember { mutableStateOf(false) }
+
+    var ttsReady by remember { mutableStateOf(false) }
+
+    val player = remember {
+        ExoPlayer.Builder(context).build()
+    }
+
+    val tts = remember {
+        TextToSpeech(context) { result ->
+            ttsReady = result == TextToSpeech.SUCCESS
+        }
+    }
+
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+
+            override fun onPlayerError(error: PlaybackException) {
+                playerStatus =
+                    "خطای پخش: ${error.errorCodeName}"
+            }
+
+            override fun onPlaybackStateChanged(state: Int) {
+                playerStatus = when (state) {
+                    Player.STATE_BUFFERING ->
+                        "در حال بارگذاری شبکه..."
+
+                    Player.STATE_READY ->
+                        "شبکه آماده پخش است"
+
+                    Player.STATE_ENDED ->
+                        "پخش پایان یافت"
+
+                    else -> playerStatus
+                }
+            }
+        }
+
+        player.addListener(listener)
+
+        onDispose {
+            player.removeListener(listener)
+            player.release()
+            tts.stop()
+            tts.shutdown()
+        }
+    }
+
+    fun closePlayer() {
+        fullScreen = false
+        zoomed = false
+        player.pause()
+        player.stop()
+        selectedChannel = null
+    }
+
+    fun playChannel(channel: TVChannel) {
+        if (channel.url.isBlank()) {
+            status = "لینک پخش این شبکه موجود نیست"
+            return
+        }
+
+        try {
+            selectedChannel = channel
+            playerStatus = "در حال اتصال به ${channel.name}"
+
+            val mediaItem = if (
+                channel.url.contains(".m3u8", ignoreCase = true)
+            ) {
+                MediaItem.Builder()
+                    .setUri(channel.url)
+                    .setMimeType(MimeTypes.APPLICATION_M3U8)
+                    .build()
+            } else {
+                MediaItem.fromUri(channel.url)
+            }
+
+            player.setMediaItem(mediaItem)
+            player.prepare()
+            player.playWhenReady = true
+
+        } catch (e: Exception) {
+            playerStatus = "خطا در باز کردن لینک شبکه"
+        }
+    }
+
+    fun loadCountry(country: Country) {
+        selectedCountry = country
+        loading = true
+        status = "در حال دریافت شبکه‌های ${country.name}..."
+
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    downloadChannels(country.code)
+                } catch (e: Exception) {
+                    emptyList()
+                }
+            }
+
+            channels = result
+            loading = false
+
+            status = if (result.isEmpty()) {
+                "شبکه‌ای دریافت نشد؛ اتصال اینترنت را بررسی کنید"
+            } else {
+                "${result.size} شبکه دریافت شد"
+            }
+        }
+    }
+
+    fun addPlaylist(address: String) {
+        if (
+            !address.startsWith("https://") &&
+            !address.startsWith("http://")
+        ) {
+            status = "آدرس فهرست معتبر نیست"
+            return
+        }
+
+        loading = true
+        status = "در حال دریافت فهرست..."
+
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    downloadM3u(address)
+                } catch (e: Exception) {
+                    emptyList()
+                }
+            }
+
+            channels = (channels + result).distinctBy { it.url }
+            loading = false
+            showPlaylist = false
+
+            status = if (result.isEmpty()) {
+                "فهرست خالی است یا قابل دریافت نیست"
+            } else {
+                "${result.size} شبکه اضافه شد"
+            }
+        }
+    }
+
+    fun askGemini() {
+        if (aiKey.isBlank()) {
+            aiOutput = "ابتدا کلید API گوگل Gemini را وارد کنید."
+            return
+        }
+
+        if (aiInput.isBlank()) return
+
+        aiBusy = true
+        aiOutput = ""
+
+        scope.launch {
+            val answer = withContext(Dispatchers.IO) {
+                try {
+                    callGemini(aiKey, aiInput)
+                } catch (e: Exception) {
+                    "خطا در ارتباط با Gemini: ${e.message}"
+                }
+            }
+
+            aiOutput = answer
+            aiBusy = false
+        }
+    }
+
+    fun speak(text: String) {
+        if (text.isBlank()) return
+
+        if (!ttsReady) {
+            status = "موتور گفتار آماده نیست"
+            return
+        }
+
+        val language = tts.setLanguage(Locale("fa", "IR"))
+
+        if (
+            language == TextToSpeech.LANG_MISSING_DATA ||
+            language == TextToSpeech.LANG_NOT_SUPPORTED
+        ) {
+            status = "زبان فارسی در موتور گفتار دستگاه پشتیبانی نمی‌شود"
+            return
+        }
+
+        tts.speak(
+            text,
+            TextToSpeech.QUEUE_FLUSH,
+            null,
+            "safa_voice"
+        )
+    }
+
+    val speechLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val words = result.data?.getStringArrayListExtra(
+            RecognizerIntent.EXTRA_RESULTS
+        )
+
+        if (!words.isNullOrEmpty()) {
+            aiInput = words.first()
+        }
+    }
+
+    fun startVoiceInput() {
+        try {
+            val intent = Intent(
+                RecognizerIntent.ACTION_RECOGNIZE_SPEECH
+            ).apply {
+                putExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                )
+                putExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE,
+                    "fa-IR"
+                )
+                putExtra(
+                    RecognizerIntent.EXTRA_PROMPT,
+                    "صحبت کنید"
+                )
+            }
+
+            speechLauncher.launch(intent)
+
+        } catch (e: Exception) {
+            status = "تشخیص گفتار در این دستگاه در دسترس نیست"
+        }
+    }
+
+    BackHandler(
+        enabled = fullScreen ||
+            selectedChannel != null ||
+            showAi ||
+            showPlaylist
+    ) {
+        when {
+            fullScreen -> fullScreen = false
+            showAi -> showAi = false
+            showPlaylist -> showPlaylist = false
+            selectedChannel != null -> closePlayer()
+        }
+    }
+
+    val visibleChannels = channels.filter {
+        it.name.contains(search, ignoreCase = true) ||
+            it.group.contains(search, ignoreCase = true)
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color(0xFF061A2B),
+                        Navy,
+                        Color(0xFF020A12)
+                    )
+                )
+            )
+    ) {
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(12.dp)
+        ) {
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                Color(0xFF123B59),
+                                Color(0xFF0A2039)
+                            )
+                        ),
+                        RoundedCornerShape(18.dp)
+                    )
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+
+                Column {
+                    Text(
+                        "SAFA TV",
+                        color = Crystal,
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Black
+                    )
+
+                    Text(
+                        "GLOBAL TELEVISION",
+                        color = Gold,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Button(onClick = {
+                        showAi = true
+                    }) {
+                        Text("هوش مصنوعی")
+                    }
+
+                    OutlinedButton(onClick = {
+                        showPlaylist = true
+                    }) {
+                        Text("افزودن لیست")
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            Text(
+                "انتخاب کشور",
+                color = Gold,
+                fontWeight = FontWeight.Bold
+            )
+
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                items(countries) { country ->
+                    FilterChip(
+                        selected = selectedCountry.code == country.code,
+                        onClick = {
+                            loadCountry(country)
+                        },
+                        label = {
+                            Text(country.name)
+                        }
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            OutlinedTextField(
+                value = search,
+                onValueChange = { search = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("جست‌وجوی شبکه") },
+                singleLine = true
+            )
+
+            Spacer(Modifier.height(8.dp))
+
+            Text(
+                status,
+                color = Crystal,
+                style = MaterialTheme.typography.bodySmall
+            )
+
+            if (loading) {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            if (selectedChannel != null) {
+                val current = selectedChannel!!
+
+                Spacer(Modifier.height(8.dp))
+
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    colors = CardDefaults.cardColors(
+                        containerColor = Color.Black
+                    ),
+                    shape = RoundedCornerShape(16.dp)
                 ) {
 
-                    // سربرگ
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
+                    Column(
+                        modifier = Modifier.fillMaxSize()
                     ) {
 
-                        Column(
-                            Modifier.weight(1f)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
 
                             Text(
-                                "SAFA TV",
-                                color = Crystal,
-                                fontSize = 28.sp
+                                current.name,
+                                color = Gold,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f)
                             )
 
-                            Text(
-                                "GLOBAL CRYSTAL TELEVISION",
-                                color = Cyan,
-                                fontSize = 10.sp
-                            )
+                            TextButton(onClick = {
+                                zoomed = !zoomed
+                            }) {
+                                Text(
+                                    if (zoomed) "اندازه عادی"
+                                    else "بزرگ‌نمایی"
+                                )
+                            }
+
+                            TextButton(onClick = {
+                                fullScreen = true
+                            }) {
+                                Text("تمام‌صفحه")
+                            }
+
+                            TextButton(onClick = {
+                                closePlayer()
+                            }) {
+                                Text("بستن")
+                            }
                         }
+
+                        AndroidView(
+                            factory = { viewContext ->
+                                PlayerView(viewContext).apply {
+                                    player = this@SafaScreenPlayer(player)
+                                    useController = true
+                                    resizeMode =
+                                        if (zoomed) {
+                                            AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                        } else {
+                                            AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                        }
+                                }
+                            },
+                            update = { view ->
+                                view.player = player
+                                view.resizeMode =
+                                    if (zoomed) {
+                                        AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                    } else {
+                                        AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                    }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                        )
 
                         Text(
-                            "◆ LIVE",
-                            color = Cyan
+                            playerStatus,
+                            color = Crystal,
+                            modifier = Modifier.padding(10.dp)
                         )
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            TextButton(onClick = {
+                                playChannel(current)
+                            }) {
+                                Text("تلاش مجدد")
+                            }
+
+                            TextButton(onClick = {
+                                player.pause()
+                            }) {
+                                Text("توقف")
+                            }
+
+                            TextButton(onClick = {
+                                player.play()
+                            }) {
+                                Text("ادامه پخش")
+                            }
+                        }
                     }
+                }
 
-                    Spacer(Modifier.height(10.dp))
+            } else {
 
-                    // منوی اصلی
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
+                Text(
+                    "فهرست شبکه‌ها",
+                    color = Gold,
+                    fontWeight = FontWeight.Bold
+                )
 
-                        listOf(
-                            "شبکه‌ها",
-                            "هوش مصنوعی",
-                            "تنظیمات"
-                        ).forEachIndexed { index, title ->
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
 
-                            Card(
-                                Modifier
-                                    .weight(1f)
-                                    .clickable {
-                                        tab = index
-                                    },
-                                colors = CardDefaults.cardColors(
-                                    containerColor =
-                                        if (tab == index) {
-                                            Color(0xFF24618B)
-                                        } else {
-                                            Panel
-                                        }
-                                )
+                    items(visibleChannels) { channel ->
+
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    playChannel(channel)
+                                },
+                            colors = CardDefaults.cardColors(
+                                containerColor = Panel
+                            ),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
 
+                                Column(
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(
+                                        channel.name,
+                                        color = Gold,
+                                        fontWeight = FontWeight.Bold
+                                    )
+
+                                    if (channel.group.isNotBlank()) {
+                                        Text(
+                                            channel.group,
+                                            color = Crystal,
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                }
+
                                 Text(
-                                    title,
-                                    color = Crystal,
-                                    modifier = Modifier
-                                        .align(Alignment.CenterHorizontally)
-                                        .padding(12.dp),
-                                    fontSize = 12.sp
+                                    "▶ پخش",
+                                    color = Blue,
+                                    fontWeight = FontWeight.Bold
                                 )
                             }
                         }
                     }
 
-                    Spacer(Modifier.height(10.dp))
-
-                    when (tab) {
-
-                        // ---------------- شبکه‌ها ----------------
-
-                        0 -> {
-
+                    if (visibleChannels.isEmpty()) {
+                        item {
                             Text(
-                                "شبکه‌های تلویزیونی جهان",
+                                "برای دریافت شبکه‌ها یک کشور انتخاب کنید یا فهرست M3U اضافه کنید.",
                                 color = Crystal,
-                                fontSize = 19.sp
+                                modifier = Modifier.padding(16.dp)
                             )
-
-                            LazyRow(
-                                horizontalArrangement =
-                                    Arrangement.spacedBy(7.dp)
-                            ) {
-
-                                items(countries) { country ->
-
-                                    Card(
-                                        Modifier
-                                            .width(100.dp)
-                                            .clickable {
-
-                                                selectedCountry = country
-                                                loading = true
-
-                                                status =
-                                                    "در حال دریافت شبکه‌ها..."
-
-                                                lifecycleScope.launch {
-
-                                                    try {
-
-                                                        val result =
-                                                            withContext(
-                                                                Dispatchers.IO
-                                                            ) {
-                                                                loadChannels(
-                                                                    backend,
-                                                                    country
-                                                                )
-                                                            }
-
-                                                        channels = result
-                                                        selectedChannel = null
-
-                                                        status =
-                                                            "${result.size} شبکه دریافت شد"
-
-                                                    } catch (e: Exception) {
-
-                                                        status =
-                                                            e.message
-                                                                ?: "خطای دریافت شبکه"
-                                                    }
-
-                                                    loading = false
-                                                }
-                                            },
-                                        colors = CardDefaults.cardColors(
-                                            containerColor = Panel
-                                        )
-                                    ) {
-
-                                        Column(
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .padding(8.dp),
-                                            horizontalAlignment =
-                                                Alignment.CenterHorizontally
-                                        ) {
-
-                                            Text(
-                                                country.flag,
-                                                fontSize = 25.sp
-                                            )
-
-                                            Text(
-                                                country.name,
-                                                color = Crystal,
-                                                fontSize = 12.sp
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            Spacer(Modifier.height(8.dp))
-
-                            // صفحه پخش
-                            Card(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .height(210.dp),
-                                colors = CardDefaults.cardColors(
-                                    containerColor = Color.Black
-                                )
-                            ) {
-
-                                if (playerInstance != null) {
-
-                                    AndroidView(
-                                        modifier = Modifier.fillMaxSize(),
-
-                                        factory = { context ->
-
-                                            PlayerView(context).apply {
-                                                player = playerInstance
-                                                useController = true
-
-                                                resizeMode =
-                                                    AspectRatioFrameLayout
-                                                        .RESIZE_MODE_FIT
-                                            }
-                                        },
-
-                                        update = {
-                                            it.player = playerInstance
-                                        }
-                                    )
-
-                                } else {
-
-                                    Box(
-                                        Modifier.fillMaxSize(),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-
-                                        Text(
-                                            "برای پخش، یک شبکه انتخاب کن",
-                                            color = Crystal
-                                        )
-                                    }
-                                }
-                            }
-
-                            Text(
-                                selectedChannel?.name
-                                    ?: "شبکه‌ای انتخاب نشده",
-                                color = Crystal
-                            )
-
-                            Row(
-                                horizontalArrangement =
-                                    Arrangement.spacedBy(5.dp)
-                            ) {
-
-                                Button(
-                                    onClick = {
-                                        channelPlayer?.pause()
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text("توقف")
-                                }
-
-                                Button(
-                                    onClick = {
-                                        channelPlayer?.play()
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text("ادامه")
-                                }
-
-                                Button(
-                                    enabled = playerInstance != null,
-                                    onClick = {
-
-                                        window.decorView.systemUiVisibility =
-                                            (
-                                                View.SYSTEM_UI_FLAG_FULLSCREEN or
-                                                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-                                                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                                            )
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text("تمام‌صفحه")
-                                }
-
-                                Button(
-                                    onClick = {
-
-                                        releaseChannelPlayer()
-                                        playerInstance = null
-                                        selectedChannel = null
-
-                                        window.decorView.systemUiVisibility =
-                                            View.SYSTEM_UI_FLAG_VISIBLE
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text("بستن")
-                                }
-                            }
-
-                            Row(
-                                verticalAlignment =
-                                    Alignment.CenterVertically
-                            ) {
-
-                                Text(
-                                    "صدا",
-                                    color = Cyan
-                                )
-
-                                Slider(
-                                    value = channelVolume,
-
-                                    onValueChange = {
-                                        channelVolume = it
-                                        channelPlayer?.volume = it
-                                    },
-
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                verticalAlignment =
-                                    Alignment.CenterVertically
-                            ) {
-
-                                Text(
-                                    "${selectedCountry.flag} ${selectedCountry.name} | ${channels.size} شبکه",
-                                    color = Cyan,
-                                    modifier = Modifier.weight(1f),
-                                    fontSize = 12.sp
-                                )
-
-                                Button(
-                                    enabled = !loading,
-                                    onClick = {
-
-                                        loading = true
-
-                                        lifecycleScope.launch {
-
-                                            try {
-
-                                                channels =
-                                                    withContext(
-                                                        Dispatchers.IO
-                                                    ) {
-                                                        loadChannels(
-                                                            backend,
-                                                            selectedCountry
-                                                        )
-                                                    }
-
-                                                status =
-                                                    "فهرست شبکه‌ها به‌روزرسانی شد"
-
-                                            } catch (e: Exception) {
-
-                                                status =
-                                                    e.message
-                                                        ?: "خطای به‌روزرسانی"
-                                            }
-
-                                            loading = false
-                                        }
-                                    }
-                                ) {
-                                    Text("به‌روزرسانی")
-                                }
-                            }
-
-                            if (loading) {
-                                LinearProgressIndicator(
-                                    Modifier.fillMaxWidth(),
-                                    color = Cyan
-                                )
-                            }
-
-                            LazyColumn(
-                                Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth()
-                            ) {
-
-                                items(channels) { channel ->
-
-                                    Card(
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 3.dp)
-                                            .clickable {
-
-                                                try {
-
-                                                    playerInstance =
-                                                        playChannel(
-                                                            channel.url,
-                                                            channelVolume
-                                                        )
-
-                                                    selectedChannel = channel
-
-                                                    status =
-                                                        "در حال پخش ${channel.name}"
-
-                                                } catch (e: Exception) {
-
-                                                    status =
-                                                        e.message
-                                                            ?: "خطای پخش"
-                                                }
-                                            },
-                                        colors = CardDefaults.cardColors(
-                                            containerColor = Panel
-                                        )
-                                    ) {
-
-                                        Row(
-                                            Modifier.padding(12.dp),
-                                            verticalAlignment =
-                                                Alignment.CenterVertically
-                                        ) {
-
-                                            Text(
-                                                "▶",
-                                                color = Cyan
-                                            )
-
-                                            Spacer(Modifier.width(10.dp))
-
-                                            Text(
-                                                channel.name,
-                                                color = White,
-                                                modifier = Modifier.weight(1f)
-                                            )
-
-                                            Text(
-                                                "LIVE",
-                                                color = Cyan,
-                                                fontSize = 10.sp
-                                            )
-                                        }
-                                    }
-                                }
-                            }
                         }
-
-                        // ---------------- هوش مصنوعی ----------------
-
-                        1 -> {
-
-                            LazyColumn(
-                                Modifier
-                                    .fillMaxSize()
-                                    .weight(1f),
-                                verticalArrangement =
-                                    Arrangement.spacedBy(8.dp)
-                            ) {
-
-                                item {
-
-                                    Text(
-                                        "موتور هوش مصنوعی Gemini",
-                                        color = Crystal,
-                                        fontSize = 20.sp
-                                    )
-
-                                    Text(
-                                        "ترجمه متن و دوبله صوتی",
-                                        color = Cyan
-                                    )
-                                }
-
-                                // چراغ وضعیت واقعی Gemini
-                                item {
-
-                                    val lightColor =
-                                        when (geminiStatus) {
-
-                                            GeminiStatus.UNKNOWN ->
-                                                Color.Gray
-
-                                            GeminiStatus.CONNECTING ->
-                                                Color.Yellow
-
-                                            GeminiStatus.CONNECTED ->
-                                                Color.Green
-
-                                            GeminiStatus.ERROR ->
-                                                Color.Red
-                                        }
-
-                                    val lightText =
-                                        when (geminiStatus) {
-
-                                            GeminiStatus.UNKNOWN ->
-                                                "اتصال هنوز آزمایش نشده"
-
-                                            GeminiStatus.CONNECTING ->
-                                                "در حال اتصال به Gemini..."
-
-                                            GeminiStatus.CONNECTED ->
-                                                "اتصال Gemini برقرار است"
-
-                                            GeminiStatus.ERROR ->
-                                                "اتصال Gemini ناموفق است"
-                                        }
-
-                                    Card(
-                                        Modifier.fillMaxWidth(),
-                                        colors = CardDefaults.cardColors(
-                                            containerColor = Panel
-                                        )
-                                    ) {
-
-                                        Row(
-                                            Modifier.padding(14.dp),
-                                            verticalAlignment =
-                                                Alignment.CenterVertically
-                                        ) {
-
-                                            Box(
-                                                Modifier
-                                                    .size(16.dp)
-                                                    .background(
-                                                        lightColor,
-                                                        CircleShape
-                                                    )
-                                            )
-
-                                            Spacer(Modifier.width(12.dp))
-
-                                            Text(
-                                                lightText,
-                                                color = lightColor,
-                                                fontSize = 14.sp
-                                            )
-                                        }
-                                    }
-                                }
-
-                                // آزمایش اتصال
-                                item {
-
-                                    Button(
-                                        enabled =
-                                            geminiStatus !=
-                                                GeminiStatus.CONNECTING,
-
-                                        onClick = {
-
-                                            geminiStatus =
-                                                GeminiStatus.CONNECTING
-
-                                            status =
-                                                "در حال آزمایش اتصال Gemini..."
-
-                                            lifecycleScope.launch {
-
-                                                try {
-
-                                                    val result =
-                                                        withContext(
-                                                            Dispatchers.IO
-                                                        ) {
-                                                            translateText(
-                                                                backend,
-                                                                "سلام. لطفاً اتصال را تأیید کن.",
-                                                                apiKey
-                                                            )
-                                                        }
-
-                                                    if (result.isNotBlank()) {
-
-                                                        geminiStatus =
-                                                            GeminiStatus.CONNECTED
-
-                                                        status =
-                                                            "اتصال Gemini موفق بود"
-
-                                                    } else {
-
-                                                        throw Exception(
-                                                            "پاسخ Gemini خالی است."
-                                                        )
-                                                    }
-
-                                                } catch (e: Exception) {
-
-                                                    geminiStatus =
-                                                        GeminiStatus.ERROR
-
-                                                    status =
-                                                        e.message
-                                                            ?: "خطای اتصال Gemini"
-                                                }
-                                            }
-                                        },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-
-                                        Text("آزمایش اتصال Gemini")
-                                    }
-                                }
-
-                                item {
-
-                                    OutlinedTextField(
-                                        value = inputText,
-                                        onValueChange = {
-                                            inputText = it
-                                        },
-                                        label = {
-                                            Text("متن برای ترجمه")
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        minLines = 3
-                                    )
-                                }
-
-                                // ترجمه
-                                item {
-
-                                    Button(
-                                        enabled =
-                                            !loading &&
-                                            inputText.isNotBlank(),
-
-                                        onClick = {
-
-                                            loading = true
-
-                                            geminiStatus =
-                                                GeminiStatus.CONNECTING
-
-                                            lifecycleScope.launch {
-
-                                                try {
-
-                                                    translatedText =
-                                                        withContext(
-                                                            Dispatchers.IO
-                                                        ) {
-                                                            translateText(
-                                                                backend,
-                                                                inputText,
-                                                                apiKey
-                                                            )
-                                                        }
-
-                                                    geminiStatus =
-                                                        GeminiStatus.CONNECTED
-
-                                                    status =
-                                                        "ترجمه انجام شد"
-
-                                                } catch (e: Exception) {
-
-                                                    geminiStatus =
-                                                        GeminiStatus.ERROR
-
-                                                    status =
-                                                        e.message
-                                                            ?: "خطای ترجمه"
-                                                }
-
-                                                loading = false
-                                            }
-                                        },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-
-                                        Text("ترجمه به فارسی")
-                                    }
-                                }
-
-                                item {
-
-                                    OutlinedTextField(
-                                        value = translatedText,
-                                        onValueChange = {
-                                            translatedText = it
-                                        },
-                                        label = {
-                                            Text("متن ترجمه‌شده")
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        minLines = 3
-                                    )
-                                }
-
-                                // تولید صدا
-                                item {
-
-                                    Button(
-                                        enabled =
-                                            !loading &&
-                                            translatedText.isNotBlank(),
-
-                                        onClick = {
-
-                                            loading = true
-
-                                            geminiStatus =
-                                                GeminiStatus.CONNECTING
-
-                                            lifecycleScope.launch {
-
-                                                try {
-
-                                                    val file =
-                                                        withContext(
-                                                            Dispatchers.IO
-                                                        ) {
-                                                            generateSpeech(
-                                                                backend,
-                                                                translatedText,
-                                                                apiKey
-                                                            )
-                                                        }
-
-                                                    playAudioFile(file)
-
-                                                    geminiStatus =
-                                                        GeminiStatus.CONNECTED
-
-                                                    status =
-                                                        "صدای دوبله ساخته شد"
-
-                                                } catch (e: Exception) {
-
-                                                    geminiStatus =
-                                                        GeminiStatus.ERROR
-
-                                                    status =
-                                                        e.message
-                                                            ?: "خطای تولید صدا"
-                                                }
-
-                                                loading = false
-                                            }
-                                        },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-
-                                        Text("ساخت و پخش صدای فارسی")
-                                    }
-                                }
-
-                                item {
-
-                                    HorizontalDivider(
-                                        color = Cyan
-                                    )
-
-                                    Text(
-                                        "دوبله صوتی با میکروفون",
-                                        color = Crystal,
-                                        fontSize = 18.sp
-                                    )
-
-                                    Text(
-                                        "یک قطعه صدا ضبط می‌شود، برای تشخیص و ترجمه به سرور می‌رود و صدای فارسی برمی‌گردد.",
-                                        color = Cyan,
-                                        fontSize = 12.sp
-                                    )
-                                }
-
-                                // شروع ضبط
-                                item {
-
-                                    Button(
-                                        enabled =
-                                            !recording && !loading,
-
-                                        onClick = {
-
-                                            val allowed =
-                                                ContextCompat.checkSelfPermission(
-                                                    this@MainActivity,
-                                                    Manifest.permission.RECORD_AUDIO
-                                                ) == PackageManager.PERMISSION_GRANTED
-
-                                            if (allowed) {
-
-                                                try {
-
-                                                    startRecording()
-                                                    recording = true
-
-                                                    status =
-                                                        "ضبط شروع شد"
-
-                                                } catch (e: Exception) {
-
-                                                    status =
-                                                        e.message
-                                                            ?: "خطای ضبط"
-                                                }
-
-                                            } else {
-
-                                                permissionLauncher.launch(
-                                                    Manifest.permission.RECORD_AUDIO
-                                                )
-                                            }
-                                        },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-
-                                        Text("🎙 شروع ضبط")
-                                    }
-                                }
-
-                                // پایان ضبط و دوبله
-                                item {
-
-                                    Button(
-                                        enabled =
-                                            recording && !loading,
-
-                                        onClick = {
-
-                                            try {
-
-                                                val file =
-                                                    stopRecording()
-
-                                                recording = false
-                                                loading = true
-
-                                                geminiStatus =
-                                                    GeminiStatus.CONNECTING
-
-                                                status =
-                                                    "در حال ارسال صدا..."
-
-                                                lifecycleScope.launch {
-
-                                                    try {
-
-                                                        val result =
-                                                            withContext(
-                                                                Dispatchers.IO
-                                                            ) {
-                                                                dubAudio(
-                                                                    backend,
-                                                                    file,
-                                                                    apiKey
-                                                                )
-                                                            }
-
-                                                        originalText =
-                                                            result.optString(
-                                                                "original_text"
-                                                            )
-
-                                                        translatedText =
-                                                            result.optString(
-                                                                "translated_text"
-                                                            )
-
-                                                        val encoded =
-                                                            result.optString(
-                                                                "audio_base64"
-                                                            )
-
-                                                        if (encoded.isBlank()) {
-                                                            throw Exception(
-                                                                "صدای دوبله در پاسخ سرور نیست."
-                                                            )
-                                                        }
-
-                                                        val bytes =
-                                                            Base64.decode(
-                                                                encoded,
-                                                                Base64.DEFAULT
-                                                            )
-
-                                                        if (bytes.isEmpty()) {
-                                                            throw Exception(
-                                                                "فایل صوتی خالی است."
-                                                            )
-                                                        }
-
-                                                        val audioFile =
-                                                            File(
-                                                                cacheDir,
-                                                                "safa_dub.wav"
-                                                            )
-
-                                                        audioFile.writeBytes(bytes)
-
-                                                        playAudioFile(audioFile)
-
-                                                        geminiStatus =
-                                                            GeminiStatus.CONNECTED
-
-                                                        status =
-                                                            "دوبله آماده پخش است"
-
-                                                    } catch (e: Exception) {
-
-                                                        geminiStatus =
-                                                            GeminiStatus.ERROR
-
-                                                        status =
-                                                            e.message
-                                                                ?: "خطای دوبله"
-                                                    }
-
-                                                    loading = false
-                                                }
-
-                                            } catch (e: Exception) {
-
-                                                recording = false
-                                                loading = false
-
-                                                geminiStatus =
-                                                    GeminiStatus.ERROR
-
-                                                status =
-                                                    e.message
-                                                        ?: "خطای توقف ضبط"
-                                            }
-                                        },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-
-                                        Text(
-                                            "⏹ پایان ضبط و شروع دوبله"
-                                        )
-                                    }
-                                }
-
-                                item {
-
-                                    if (recording) {
-
-                                        Text(
-                                            "● در حال ضبط صدا...",
-                                            color = Color.Red
-                                        )
-                                    }
-
-                                    if (originalText.isNotBlank()) {
-
-                                        Text(
-                                            "متن تشخیص‌داده‌شده:",
-                                            color = Crystal
-                                        )
-
-                                        Text(
-                                            originalText,
-                                            color = White
-                                        )
-                                    }
-
-                                    if (translatedText.isNotBlank()) {
-
-                                        Text(
-                                            "ترجمه فارسی:",
-                                            color = Crystal
-                                        )
-
-                                        Text(
-                                            translatedText,
-                                            color = White
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // ---------------- تنظیمات ----------------
-
-                        2 -> {
-
-                            LazyColumn(
-                                Modifier
-                                    .fillMaxSize()
-                                    .weight(1f),
-                                verticalArrangement =
-                                    Arrangement.spacedBy(10.dp)
-                            ) {
-
-                                item {
-
-                                    Text(
-                                        "تنظیمات SAFA TV",
-                                        color = Crystal,
-                                        fontSize = 20.sp
-                                    )
-                                }
-
-                                item {
-
-                                    OutlinedTextField(
-                                        value = backend,
-                                        onValueChange = {
-                                            backend = it
-                                            geminiStatus =
-                                                GeminiStatus.UNKNOWN
-                                        },
-                                        label = {
-                                            Text("آدرس سرور")
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        singleLine = true
-                                    )
-                                }
-
-                                item {
-
-                                    OutlinedTextField(
-                                        value = apiKey,
-                                        onValueChange = {
-                                            apiKey = it
-                                            geminiStatus =
-                                                GeminiStatus.UNKNOWN
-                                        },
-                                        label = {
-                                            Text("کلید Gemini (اختیاری)")
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        singleLine = true,
-                                        visualTransformation =
-                                            PasswordVisualTransformation()
-                                    )
-                                }
-
-                                item {
-
-                                    Button(
-                                        onClick = {
-
-                                            prefs.edit()
-                                                .putString(
-                                                    "backend",
-                                                    backend.trim()
-                                                )
-                                                .putString(
-                                                    "gemini_key",
-                                                    apiKey.trim()
-                                                )
-                                                .apply()
-
-                                            geminiStatus =
-                                                GeminiStatus.UNKNOWN
-
-                                            status =
-                                                "تنظیمات ذخیره شد"
-                                        },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-
-                                        Text("ذخیره تنظیمات")
-                                    }
-                                }
-
-                                item {
-
-                                    OutlinedTextField(
-                                        value = customM3u,
-                                        onValueChange = {
-                                            customM3u = it
-                                        },
-                                        label = {
-                                            Text(
-                                                "آدرس فهرست M3U دلخواه"
-                                            )
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        singleLine = true
-                                    )
-                                }
-
-                                item {
-
-                                    Button(
-                                        enabled =
-                                            customM3u.startsWith("http"),
-
-                                        onClick = {
-
-                                            loading = true
-
-                                            lifecycleScope.launch {
-
-                                                try {
-
-                                                    val text =
-                                                        withContext(
-                                                            Dispatchers.IO
-                                                        ) {
-                                                            String(
-                                                                request(
-                                                                    customM3u.trim(),
-                                                                    timeout = 60000
-                                                                ),
-                                                                Charsets.UTF_8
-                                                            )
-                                                        }
-
-                                                    channels =
-                                                        parseM3u(
-                                                            text,
-                                                            "فهرست دلخواه"
-                                                        )
-
-                                                    selectedCountry =
-                                                        Country(
-                                                            "فهرست دلخواه",
-                                                            "custom",
-                                                            "📺"
-                                                        )
-
-                                                    selectedChannel = null
-                                                    tab = 0
-
-                                                    status =
-                                                        "${channels.size} شبکه بارگذاری شد"
-
-                                                } catch (e: Exception) {
-
-                                                    status =
-                                                        e.message
-                                                            ?: "خطای فهرست دلخواه"
-                                                }
-
-                                                loading = false
-                                            }
-                                        },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-
-                                        Text(
-                                            "بارگذاری فهرست دلخواه"
-                                        )
-                                    }
-                                }
-
-                                item {
-
-                                    Text(
-                                        "سرور SAFA TV:",
-                                        color = Cyan,
-                                        fontSize = 12.sp
-                                    )
-
-                                    Text(
-                                        DEFAULT_BACKEND,
-                                        color = Crystal,
-                                        fontSize = 11.sp
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(6.dp))
-
-                    Text(
-                        status,
-                        color = Cyan,
-                        fontSize = 12.sp,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    if (loading) {
-
-                        LinearProgressIndicator(
-                            Modifier.fillMaxWidth(),
-                            color = Cyan
-                        )
                     }
                 }
             }
         }
     }
 
-    override fun onDestroy() {
+    if (fullScreen && selectedChannel != null) {
+        Dialog(
+            onDismissRequest = {
+                fullScreen = false
+            },
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
+        ) {
 
-        try {
-            recorder?.stop()
-        } catch (_: Exception) {
+            DisposableEffect(Unit) {
+                val oldOrientation =
+                    activity?.requestedOrientation
+
+                activity?.requestedOrientation =
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+
+                onDispose {
+                    if (oldOrientation != null) {
+                        activity?.requestedOrientation = oldOrientation
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+            ) {
+
+                AndroidView(
+                    factory = { viewContext ->
+                        PlayerView(viewContext).apply {
+                            player = this@SafaScreenPlayer(player)
+                            useController = true
+                            resizeMode =
+                                if (zoomed) {
+                                    AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                } else {
+                                    AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                }
+                        }
+                    },
+                    update = { view ->
+                        view.player = player
+                        view.resizeMode =
+                            if (zoomed) {
+                                AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                            } else {
+                                AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                TextButton(
+                    onClick = {
+                        fullScreen = false
+                    },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(12.dp)
+                ) {
+                    Text("خروج از تمام‌صفحه", color = Crystal)
+                }
+
+                TextButton(
+                    onClick = {
+                        zoomed = !zoomed
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(12.dp)
+                ) {
+                    Text(
+                        if (zoomed) "اندازه عادی" else "بزرگ‌نمایی",
+                        color = Crystal
+                    )
+                }
+            }
+        }
+    }
+
+    if (showAi) {
+        AlertDialog(
+            onDismissRequest = {
+                showAi = false
+            },
+            title = {
+                Text("هوش مصنوعی Gemini")
+            },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+
+                    OutlinedTextField(
+                        value = aiKey,
+                        onValueChange = {
+                            aiKey = it
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = {
+                            Text("کلید API گوگل Gemini")
+                        },
+                        singleLine = true,
+                        visualTransformation =
+                            PasswordVisualTransformation()
+                    )
+
+                    Button(
+                        onClick = {
+                            prefs.edit()
+                                .putString("gemini_key", aiKey)
+                                .apply()
+
+                            status = "کلید روی این دستگاه ذخیره شد"
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("ذخیره کلید")
+                    }
+
+                    OutlinedTextField(
+                        value = aiInput,
+                        onValueChange = {
+                            aiInput = it
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = {
+                            Text("متن برای ترجمه یا پرسش")
+                        },
+                        minLines = 2
+                    )
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+
+                        OutlinedButton(onClick = {
+                            startVoiceInput()
+                        }) {
+                            Text("🎙 گفتار")
+                        }
+
+                        Button(
+                            onClick = {
+                                askGemini()
+                            },
+                            enabled = !aiBusy
+                        ) {
+                            Text(
+                                if (aiBusy) "در حال پردازش..."
+                                else "ارسال به Gemini"
+                            )
+                        }
+                    }
+
+                    if (aiOutput.isNotBlank()) {
+                        Text(
+                            aiOutput,
+                            color = Crystal
+                        )
+
+                        OutlinedButton(onClick = {
+                            speak(aiOutput)
+                        }) {
+                            Text("🔊 خواندن پاسخ")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showAi = false
+                }) {
+                    Text("بستن")
+                }
+            }
+        )
+    }
+
+    if (showPlaylist) {
+        AlertDialog(
+            onDismissRequest = {
+                showPlaylist = false
+            },
+            title = {
+                Text("افزودن فهرست M3U")
+            },
+            text = {
+                OutlinedTextField(
+                    value = playlistUrl,
+                    onValueChange = {
+                        playlistUrl = it
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = {
+                        Text("نشانی فایل M3U")
+                    },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    addPlaylist(playlistUrl)
+                }) {
+                    Text("دریافت")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showPlaylist = false
+                }) {
+                    Text("لغو")
+                }
+            }
+        )
+    }
+}
+
+private suspend fun downloadChannels(
+    code: String
+): List<TVChannel> = withContext(Dispatchers.IO) {
+
+    val url = "$BACKEND_URL/channels?type=" +
+        (if (code == "fas") "languages" else "countries") +
+        "&code=$code"
+
+    downloadM3u(url)
+}
+
+private suspend fun downloadM3u(
+    address: String
+): List<TVChannel> = withContext(Dispatchers.IO) {
+
+    val connection =
+        (URL(address).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 20000
+            readTimeout = 30000
+            requestMethod = "GET"
+            setRequestProperty("User-Agent", "SAFA-TV/1.2")
         }
 
-        recorder?.release()
-        recorder = null
+    try {
+        val code = connection.responseCode
 
-        releaseChannelPlayer()
-        releaseAudioPlayer()
+        if (code !in 200..299) {
+            throw IllegalStateException("HTTP $code")
+        }
 
-        window.decorView.systemUiVisibility =
-            View.SYSTEM_UI_FLAG_VISIBLE
+        connection.inputStream
+            .bufferedReader(Charsets.UTF_8)
+            .use { reader ->
 
-        super.onDestroy()
+                val output = mutableListOf<TVChannel>()
+                var name = ""
+                var group = ""
+
+                reader.forEachLine { line ->
+
+                    val trimmed = line.trim()
+
+                    when {
+
+                        trimmed.startsWith(
+                            "#EXTINF",
+                            ignoreCase = true
+                        ) -> {
+
+                            group = Regex(
+                                "group-title=\"([^\"]*)\""
+                            ).find(trimmed)
+                                ?.groupValues
+                                ?.getOrNull(1)
+                                .orEmpty()
+
+                            name = trimmed
+                                .substringAfterLast(",", "شبکه")
+                                .trim()
+                        }
+
+                        trimmed.startsWith("http://") ||
+                            trimmed.startsWith("https://") -> {
+
+                            if (name.isBlank()) {
+                                name = "شبکه بدون نام"
+                            }
+
+                            output.add(
+                                TVChannel(
+                                    name = name,
+                                    url = trimmed,
+                                    group = group
+                                )
+                            )
+
+                            name = ""
+                            group = ""
+                        }
+                    }
+                }
+
+                output.distinctBy { it.url }
+            }
+
+    } finally {
+        connection.disconnect()
+    }
+}
+
+private suspend fun callGemini(
+    apiKey: String,
+    prompt: String
+): String = withContext(Dispatchers.IO) {
+
+    val endpoint = URL(
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=$apiKey"
+    )
+
+    val connection =
+        (endpoint.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 20000
+            readTimeout = 30000
+            doOutput = true
+
+            setRequestProperty(
+                "Content-Type",
+                "application/json; charset=utf-8"
+            )
+        }
+
+    try {
+
+        val body = JSONObject()
+            .put(
+                "contents",
+                org.json.JSONArray().put(
+                    JSONObject().put(
+                        "parts",
+                        org.json.JSONArray().put(
+                            JSONObject().put("text", prompt)
+                        )
+                    )
+                )
+            )
+            .toString()
+
+        connection.outputStream.use {
+            it.write(body.toByteArray(Charsets.UTF_8))
+        }
+
+        val responseCode = connection.responseCode
+
+        val stream =
+            if (responseCode in 200..299) {
+                connection.inputStream
+            } else {
+                connection.errorStream
+            }
+
+        val response = stream
+            .bufferedReader(Charsets.UTF_8)
+            .use { it.readText() }
+
+        if (responseCode !in 200..299) {
+            val message = JSONObject(response)
+                .optJSONObject("error")
+                ?.optString("message")
+
+            throw IllegalStateException(
+                message ?: "HTTP $responseCode"
+            )
+        }
+
+        JSONObject(response)
+            .optJSONArray("candidates")
+            ?.optJSONObject(0)
+            ?.optJSONObject("content")
+            ?.optJSONArray("parts")
+            ?.optJSONObject(0)
+            ?.optString("text")
+            ?.takeIf { it.isNotBlank() }
+            ?: "پاسخی از Gemini دریافت نشد"
+
+    } finally {
+        connection.disconnect()
     }
 }
