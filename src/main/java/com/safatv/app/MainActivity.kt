@@ -17,11 +17,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.border
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.style.TextOverflow
-import android.net.Uri
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -89,15 +84,6 @@ private val countries = listOf(
     Country("اسپانیا", "es")
 )
 
-private fun countryFlag(code: String): String {
-    if (code == "fas") return "🌐"
-    if (code.length != 2) return "🌍"
-    val upper = code.uppercase(Locale.ROOT)
-    val a = upper[0].code - 'A'.code + 0x1F1E6
-    val b = upper[1].code - 'A'.code + 0x1F1E6
-    return String(Character.toChars(a)) + String(Character.toChars(b))
-}
-
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -137,38 +123,24 @@ private fun SafaScreen() {
     var adultConfirmed by remember { mutableStateOf(false) }
     var showAdultConfirm by remember { mutableStateOf(false) }
     var playlistUrl by remember { mutableStateOf("") }
-    var playlistIsAdult by remember { mutableStateOf(false) }
     var aiKey by remember { mutableStateOf(prefs.getString("gemini_key", "") ?: "") }
     var aiInput by remember { mutableStateOf("") }
     var aiOutput by remember { mutableStateOf("") }
     var aiBusy by remember { mutableStateOf(false) }
 
     var ttsLanguageReady by remember { mutableStateOf(false) }
-    val player = remember {
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent("Mozilla/5.0 (Linux; Android) SAFA-TV/1.2")
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15000)
-            .setReadTimeoutMs(20000)
-        ExoPlayer.Builder(context)
-            .setMediaSourceFactory(
-                androidx.media3.exoplayer.source.DefaultMediaSourceFactory(context)
-                    .setDataSourceFactory(httpFactory)
-            )
-            .build()
-    }
+    val player = remember { ExoPlayer.Builder(context).build() }
     val tts = remember {
         TextToSpeech(context) { result ->
             if (result == TextToSpeech.SUCCESS) ttsLanguageReady = true
         }
     }
     var playerStatus by remember { mutableStateOf("آماده پخش") }
-    var zoomMode by remember { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                playerStatus = "خطای پخش: ${error.errorCodeName} — ${error.message ?: "فرمت یا لینک پشتیبانی نمی‌شود"}"
+                playerStatus = "خطای پخش: ${error.errorCodeName}"
             }
             override fun onPlaybackStateChanged(state: Int) {
                 playerStatus = when (state) {
@@ -189,22 +161,13 @@ private fun SafaScreen() {
 
     fun play(channel: TVChannel) {
         selectedChannel = channel
-        val streamAddress = channel.url.trim()
         playerStatus = "در حال اتصال به ${channel.name}"
         try {
-            val parsed = Uri.parse(streamAddress)
-            val scheme = parsed.scheme?.lowercase(Locale.ROOT)
-            if ((scheme != "http" && scheme != "https") || parsed.host.isNullOrBlank()) {
-                playerStatus = "لینک این شبکه ناقص یا نامعتبر است"
-                return
-            }
-            player.stop()
-            player.clearMediaItems()
-            player.setMediaItem(MediaItem.fromUri(parsed))
+            player.setMediaItem(MediaItem.fromUri(channel.url))
             player.prepare()
             player.playWhenReady = true
         } catch (e: Exception) {
-            playerStatus = "خطای آدرس: ${e.localizedMessage ?: e.javaClass.simpleName}"
+            playerStatus = "آدرس شبکه معتبر نیست"
         }
     }
 
@@ -377,7 +340,7 @@ private fun SafaScreen() {
                         FilterChip(
                             selected = selectedCountry.code == country.code,
                             onClick = { loadCountry(country) },
-                            label = { Text("${countryFlag(country.code)}  ${country.name}") }
+                            label = { Text(country.name) }
                         )
                     }
                 }
@@ -420,34 +383,12 @@ private fun SafaScreen() {
                                 PlayerView(viewContext).apply {
                                     this.player = player
                                     useController = true
-                                    resizeMode = zoomMode
+                                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                                 }
                             },
                             modifier = Modifier.fillMaxWidth().weight(1f)
                         )
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(playerStatus, color = Crystal, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            TextButton(onClick = {
-                                zoomMode = when (zoomMode) {
-                                    AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                                    AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-                                    else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
-                                }
-                            }) {
-                                Text(
-                                    when (zoomMode) {
-                                        AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "بزرگنمایی"
-                                        AspectRatioFrameLayout.RESIZE_MODE_FILL -> "تمام‌صفحه"
-                                        else -> "اندازه اصلی"
-                                    },
-                                    color = Gold
-                                )
-                            }
-                        }
+                        Text(playerStatus, color = Crystal, modifier = Modifier.padding(10.dp))
                     }
                 }
             } else {
@@ -541,14 +482,11 @@ private fun SafaScreen() {
                             label = { Text("نشانی فایل M3U") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri)
                         )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(checked = playlistIsAdult, onCheckedChange = { playlistIsAdult = it })
-                            Text("این فهرست فقط برای بخش +۱۸ قانونی و دارای مجوز است", color = Crystal, style = MaterialTheme.typography.bodySmall)
-                        }
+                        Text("برای فهرست +۱۸ ابتدا بخش +۱۸ را فعال کنید؛ این ورودی فقط فهرست‌های عادی را اضافه می‌کند.", color = Crystal, style = MaterialTheme.typography.bodySmall)
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = { addCustomPlaylist(playlistUrl, playlistIsAdult) }) { Text("دریافت") }
+                    TextButton(onClick = { addCustomPlaylist(playlistUrl, false) }) { Text("دریافت") }
                 },
                 dismissButton = { TextButton(onClick = { showPlaylist = false }) { Text("لغو") } }
             )
@@ -560,50 +498,33 @@ private fun SafaScreen() {
 private fun GlassBrush() = Brush.horizontalGradient(listOf(Color(0xCC123B59), Color(0xCC0A2039)))
 
 private suspend fun downloadM3u(address: String): List<TVChannel> = withContext(Dispatchers.IO) {
-    val sourceUrl = URL(address.trim())
-    val connection = (sourceUrl.openConnection() as HttpURLConnection).apply {
-        connectTimeout = 20000
-        readTimeout = 25000
+    val connection = (URL(address).openConnection() as HttpURLConnection).apply {
+        connectTimeout = 15000
+        readTimeout = 20000
         requestMethod = "GET"
-        instanceFollowRedirects = true
-        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) SAFA-TV/1.2")
-        setRequestProperty("Accept", "*/*")
+        setRequestProperty("User-Agent", "SAFA-TV/1.0")
     }
     try {
-        val code = connection.responseCode
-        if (code !in 200..299) throw IllegalStateException("HTTP $code")
         connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
             val output = mutableListOf<TVChannel>()
             var name = ""
             var group = ""
-            reader.forEachLine { raw ->
-                val line = raw.trim().removePrefix("\uFEFF")
+            reader.forEachLine { line ->
+                val trimmed = line.trim()
                 when {
-                    line.startsWith("#EXTINF", ignoreCase = true) -> {
-                        group = Regex("""group-title="([^"]*)"""", RegexOption.IGNORE_CASE)
-                            .find(line)?.groupValues?.getOrNull(1).orEmpty()
-                        val comma = line.lastIndexOf(',')
-                        name = if (comma >= 0) line.substring(comma + 1).trim()
-                        else Regex("""tvg-name="([^"]*)"""", RegexOption.IGNORE_CASE)
-                            .find(line)?.groupValues?.getOrNull(1).orEmpty()
-                        if (name.isBlank()) name = "شبکه بدون نام"
+                    trimmed.startsWith("#EXTINF", ignoreCase = true) -> {
+                        group = Regex("""group-title="([^"]*)"""").find(trimmed)?.groupValues?.getOrNull(1).orEmpty()
+                        name = trimmed.substringAfterLast(",", "شبکه بدون نام").trim()
                     }
-                    line.isNotBlank() && !line.startsWith("#") -> {
-                        val resolved = try {
-                            URL(sourceUrl, line).toString()
-                        } catch (_: Exception) {
-                            ""
-                        }
-                        val uri = Uri.parse(resolved)
-                        if ((uri.scheme == "http" || uri.scheme == "https") && !uri.host.isNullOrBlank()) {
-                            output.add(TVChannel(name.ifBlank { "شبکه" }, resolved, group))
-                        }
+                    trimmed.isNotBlank() && !trimmed.startsWith("#") &&
+                        (trimmed.startsWith("http://") || trimmed.startsWith("https://")) -> {
+                        if (name.isBlank()) name = "شبکه"
+                        output.add(TVChannel(name, trimmed, group))
                         name = ""
-                        group = ""
                     }
                 }
             }
-            output.distinctBy { it.url }
+            output
         }
     } finally {
         connection.disconnect()
