@@ -1,313 +1,246 @@
-const VERSION = "1.2.0";
-
-const cors = {
+const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, Authorization"
 };
 
-function json(data, status = 200) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      ...cors,
-      "Content-Type": "application/json; charset=utf-8"
-    }
-  });
-}
-
-function getKey(data, env) {
-  return data.api_key || data.apiKey || env.GEMINI_API_KEY;
-}
-
-async function gemini(model, key, body) {
-  const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+function response(data, status = 200, type = "application/json") {
+  return new Response(
+    type === "application/json" ? JSON.stringify(data) : data,
     {
-      method: "POST",
+      status,
       headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": key
-      },
-      body: JSON.stringify(body)
-    }
-  );
-
-  const result = await response.json();
-
-  if (!response.ok) {
-    throw new Error(
-      result.error?.message || `Gemini API error: ${response.status}`
-    );
-  }
-
-  return result;
-}
-
-function getText(result) {
-  return (result.candidates?.[0]?.content?.parts || [])
-    .filter(part => part.text)
-    .map(part => part.text)
-    .join("\n");
-}
-
-function base64ToBytes(base64) {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-
-  return bytes;
-}
-
-function pcmToWav(pcm, sampleRate = 24000) {
-  const header = new ArrayBuffer(44);
-  const view = new DataView(header);
-
-  const write = (offset, value) => {
-    for (let i = 0; i < value.length; i++) {
-      view.setUint8(offset + i, value.charCodeAt(i));
-    }
-  };
-
-  write(0, "RIFF");
-  view.setUint32(4, 36 + pcm.length, true);
-  write(8, "WAVE");
-  write(12, "fmt ");
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true);
-  view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true);
-  write(36, "data");
-  view.setUint32(40, pcm.length, true);
-
-  const output = new Uint8Array(44 + pcm.length);
-  output.set(new Uint8Array(header), 0);
-  output.set(pcm, 44);
-
-  return output;
-}
-
-function bytesToBase64(bytes) {
-  let binary = "";
-  const chunkSize = 8192;
-
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode(
-      ...bytes.subarray(i, i + chunkSize)
-    );
-  }
-
-  return btoa(binary);
-}
-
-async function translate(data, env) {
-  const key = getKey(data, env);
-  const text = data.text || "";
-  const target = data.target_language || data.target || "Persian";
-
-  if (!key) return json({ error: "Gemini API key is missing" }, 401);
-  if (!text.trim()) return json({ error: "Text is required" }, 400);
-
-  const result = await gemini("gemini-2.5-flash", key, {
-    contents: [{
-      parts: [{
-        text: `Translate the following text into ${target}.
-Return only the translation:\n\n${text}`
-      }]
-    }]
-  });
-
-  const translatedText = getText(result);
-
-  return json({
-    success: true,
-    translatedText,
-    text: translatedText,
-    provider: "Gemini"
-  });
-}
-
-async function speech(data, env) {
-  const key = getKey(data, env);
-  const text = data.text || "";
-
-  if (!key) return json({ error: "Gemini API key is missing" }, 401);
-  if (!text.trim()) return json({ error: "Text is required" }, 400);
-
-  const result = await gemini(
-    "gemini-2.5-flash-preview-tts",
-    key,
-    {
-      contents: [{
-        parts: [{ text }]
-      }],
-      generationConfig: {
-        responseModalities: ["AUDIO"],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: {
-              voiceName: "Kore"
-            }
-          }
-        }
+        ...CORS,
+        "Content-Type": type
       }
     }
   );
-
-  const audioPart = (
-    result.candidates?.[0]?.content?.parts || []
-  ).find(part => part.inlineData?.data);
-
-  if (!audioPart) {
-    throw new Error("Gemini returned no audio data");
-  }
-
-  let audio = base64ToBytes(audioPart.inlineData.data);
-  let mimeType = audioPart.inlineData.mimeType || "audio/L16";
-
-  if (
-    mimeType.includes("L16") ||
-    mimeType.includes("pcm")
-  ) {
-    audio = pcmToWav(audio);
-    mimeType = "audio/wav";
-  }
-
-  return json({
-    success: true,
-    audio: bytesToBase64(audio),
-    mime_type: mimeType,
-    provider: "Gemini"
-  });
-}
-
-async function transcribe(data, env) {
-  const key = getKey(data, env);
-  const audio = data.audio || data.audio_base64 || "";
-  const mimeType = data.mime_type || data.mimeType || "audio/wav";
-
-  if (!key) return json({ error: "Gemini API key is missing" }, 401);
-  if (!audio) return json({ error: "Audio is required" }, 400);
-
-  const result = await gemini("gemini-2.5-flash", key, {
-    contents: [{
-      parts: [
-        {
-          text: "Transcribe this audio accurately. Return only the spoken words."
-        },
-        {
-          inlineData: {
-            mimeType,
-            data: audio
-          }
-        }
-      ]
-    }]
-  });
-
-  const transcript = getText(result);
-
-  return json({
-    success: true,
-    transcript,
-    text: transcript,
-    provider: "Gemini"
-  });
-}
-
-async function getChannels(url) {
-  const language = url.searchParams.get("language");
-  const country = url.searchParams.get("country");
-
-  let playlist;
-
-  if (country) {
-    playlist = `https://iptv-org.github.io/iptv/countries/${country.toLowerCase()}.m3u`;
-  } else {
-    const code = language || "fas";
-    playlist = `https://iptv-org.github.io/iptv/languages/${code.toLowerCase()}.m3u`;
-  }
-
-  const response = await fetch(playlist);
-
-  if (!response.ok) {
-    return json({
-      error: "Playlist unavailable",
-      status: response.status
-    }, 502);
-  }
-
-  return new Response(await response.text(), {
-    headers: {
-      ...cors,
-      "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8"
-    }
-  });
 }
 
 export default {
   async fetch(request, env) {
-    if (request.method === "OPTIONS") {
-      return new Response(null, { headers: cors });
-    }
-
     const url = new URL(request.url);
     const path = url.pathname;
 
-    try {
-      if (request.method === "GET" && path === "/") {
-        return json({
-          name: "SAFA TV Backend",
-          status: "online",
-          version: VERSION,
-          provider: "Gemini"
-        });
-      }
-
-      if (request.method === "GET" && path === "/health") {
-        return json({
-          status: "ok",
-          version: VERSION
-        });
-      }
-
-      if (request.method === "GET" && path === "/channels") {
-        return await getChannels(url);
-      }
-
-      if (request.method !== "POST") {
-        return json({ error: "Method not allowed" }, 405);
-      }
-
-      const data = await request.json();
-
-      if (path === "/translate") {
-        return await translate(data, env);
-      }
-
-      if (path === "/speech") {
-        return await speech(data, env);
-      }
-
-      if (path === "/transcribe") {
-        return await transcribe(data, env);
-      }
-
-      return json({ error: "مسیر پیدا نشد" }, 404);
-
-    } catch (error) {
-      return json({
-        success: false,
-        error: "خطای داخلی سرور",
-        details: error.message || "Unknown error",
-        version: VERSION
-      }, 500);
+    if (request.method === "OPTIONS") {
+      return new Response(null, { headers: CORS });
     }
+
+    if (path === "/" || path === "/health") {
+      return response({
+        service: "SAFA TV Global AI",
+        status: "online",
+        version: "1.2.0"
+      });
+    }
+
+    if (path === "/channels") {
+      try {
+        const type = url.searchParams.get("type") || "countries";
+        const code = (url.searchParams.get("code") || "ir")
+          .toLowerCase();
+
+        if (!/^[a-z]{2,3}$/.test(code)) {
+          return response({ error: "Invalid country or language code" }, 400);
+        }
+
+        const allowed = ["countries", "languages"];
+
+        if (!allowed.includes(type)) {
+          return response({ error: "Invalid playlist type" }, 400);
+        }
+
+        const playlist =
+          `https://iptv-org.github.io/iptv/${type}/${code}.m3u`;
+
+        const result = await fetch(playlist);
+
+        if (!result.ok) {
+          return response({
+            error: "Playlist unavailable",
+            code
+          }, 404);
+        }
+
+        const content = await result.text();
+
+        return response(content, 200, "application/vnd.apple.mpegurl");
+
+      } catch (error) {
+        return response({ error: error.message }, 500);
+      }
+    }
+
+    if (path === "/translate" && request.method === "POST") {
+      try {
+        const data = await request.json();
+
+        const text = String(data.text || "").trim();
+        const apiKey = data.api_key || env.GEMINI_API_KEY;
+
+        if (!text) {
+          return response({ error: "Text is required" }, 400);
+        }
+
+        if (!apiKey) {
+          return response({ error: "Gemini API key is required" }, 401);
+        }
+
+        const result = await fetch(
+          "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" +
+          encodeURIComponent(apiKey),
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+              contents: [{
+                parts: [{
+                  text:
+                    "متن زیر را دقیق، روان و طبیعی به فارسی ترجمه کن. " +
+                    "فقط ترجمه را برگردان:\n\n" + text
+                }]
+              }],
+              generationConfig: {
+                temperature: 0.2
+              }
+            })
+          }
+        );
+
+        const resultData = await result.json();
+
+        if (!result.ok) {
+          return response({
+            error: "Gemini request failed",
+            details: resultData
+          }, 502);
+        }
+
+        const translated =
+          resultData.candidates?.[0]?.content?.parts
+            ?.map(p => p.text || "")
+            .join("") || "";
+
+        return response({
+          success: true,
+          provider: "gemini",
+          translated_text: translated
+        });
+
+      } catch (error) {
+        return response({ error: error.message }, 500);
+      }
+    }
+
+    if (path === "/speech" && request.method === "POST") {
+      try {
+        const data = await request.json();
+        const text = String(data.text || "").trim();
+
+        if (!text) {
+          return response({ error: "Text is required" }, 400);
+        }
+
+        const apiKey = data.api_key || env.OPENAI_API_KEY;
+
+        if (!apiKey) {
+          return response({
+            error: "OpenAI API key required for speech"
+          }, 401);
+        }
+
+        const result = await fetch(
+          "https://api.openai.com/v1/audio/speech",
+          {
+            method: "POST",
+            headers: {
+              "Authorization": `Bearer ${apiKey}`,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+              model: "tts-1",
+              voice: "nova",
+              input: text,
+              response_format: "mp3"
+            })
+          }
+        );
+
+        if (!result.ok) {
+          return response({
+            error: "Speech generation failed",
+            details: await result.text()
+          }, 502);
+        }
+
+        return new Response(result.body, {
+          status: 200,
+          headers: {
+            ...CORS,
+            "Content-Type": "audio/mpeg",
+            "Content-Disposition": "inline; filename=safa_voice.mp3"
+          }
+        });
+
+      } catch (error) {
+        return response({ error: error.message }, 500);
+      }
+    }
+
+    if (path === "/transcribe" && request.method === "POST") {
+      try {
+        const apiKey = env.OPENAI_API_KEY;
+
+        if (!apiKey) {
+          return response({
+            error: "OPENAI_API_KEY is not configured"
+          }, 401);
+        }
+
+        const incoming = await request.formData();
+        const audio = incoming.get("file");
+
+        if (!audio) {
+          return response({ error: "Audio file is required" }, 400);
+        }
+
+        const form = new FormData();
+        form.append("file", audio, "audio.m4a");
+        form.append("model", "whisper-1");
+        form.append("language", "fa");
+
+        const result = await fetch(
+          "https://api.openai.com/v1/audio/transcriptions",
+          {
+            method: "POST",
+            headers: {
+              "Authorization": `Bearer ${apiKey}`
+            },
+            body: form
+          }
+        );
+
+        const resultData = await result.json();
+
+        if (!result.ok) {
+          return response({
+            error: "Transcription failed",
+            details: resultData
+          }, 502);
+        }
+
+        return response({
+          success: true,
+          text: resultData.text || ""
+        });
+
+      } catch (error) {
+        return response({ error: error.message }, 500);
+      }
+    }
+
+    return response({ error: "Not found" }, 404);
   }
 };
