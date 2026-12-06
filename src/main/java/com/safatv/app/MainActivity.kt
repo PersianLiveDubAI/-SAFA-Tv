@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
@@ -39,11 +40,7 @@ private val Cyan = Color(0xFF8FE8FF)
 private val White = Color.White
 
 private val Glass = Brush.linearGradient(
-    listOf(
-        Color(0xFF173F62),
-        Color(0xFF102B49),
-        Color(0xFF07192E)
-    )
+    listOf(Color(0xFF245B80), Color(0xFF102B49), Navy)
 )
 
 data class TVChannel(
@@ -63,29 +60,54 @@ private val countries = listOf(
     Country("ایران", "ir", "🇮🇷"),
     Country("افغانستان", "af", "🇦🇫"),
     Country("تاجیکستان", "tj", "🇹🇯"),
+    Country("اسرائیل", "il", "🇮🇱"),
     Country("آمریکا", "us", "🇺🇸"),
+    Country("کانادا", "ca", "🇨🇦"),
+    Country("مکزیک", "mx", "🇲🇽"),
+    Country("برزیل", "br", "🇧🇷"),
     Country("انگلستان", "gb", "🇬🇧"),
     Country("آلمان", "de", "🇩🇪"),
     Country("فرانسه", "fr", "🇫🇷"),
+    Country("اسپانیا", "es", "🇪🇸"),
+    Country("ایتالیا", "it", "🇮🇹"),
+    Country("هلند", "nl", "🇳🇱"),
+    Country("بلژیک", "be", "🇧🇪"),
+    Country("سوئیس", "ch", "🇨🇭"),
+    Country("اتریش", "at", "🇦🇹"),
+    Country("سوئد", "se", "🇸🇪"),
+    Country("نروژ", "no", "🇳🇴"),
+    Country("دانمارک", "dk", "🇩🇰"),
+    Country("فنلاند", "fi", "🇫🇮"),
+    Country("لهستان", "pl", "🇵🇱"),
+    Country("اوکراین", "ua", "🇺🇦"),
+    Country("روسیه", "ru", "🇷🇺"),
     Country("ترکیه", "tr", "🇹🇷"),
     Country("عراق", "iq", "🇮🇶"),
     Country("امارات", "ae", "🇦🇪"),
-    Country("کانادا", "ca", "🇨🇦"),
-    Country("استرالیا", "au", "🇦🇺"),
-    Country("ایتالیا", "it", "🇮🇹"),
-    Country("روسیه", "ru", "🇷🇺"),
-    Country("ژاپن", "jp", "🇯🇵"),
-    Country("کره جنوبی", "kr", "🇰🇷"),
+    Country("عربستان", "sa", "🇸🇦"),
+    Country("قطر", "qa", "🇶🇦"),
+    Country("کویت", "kw", "🇰🇼"),
+    Country("مصر", "eg", "🇪🇬"),
+    Country("مراکش", "ma", "🇲🇦"),
     Country("پاکستان", "pk", "🇵🇰"),
     Country("هند", "in", "🇮🇳"),
     Country("چین", "cn", "🇨🇳"),
+    Country("ژاپن", "jp", "🇯🇵"),
+    Country("کره جنوبی", "kr", "🇰🇷"),
+    Country("تایلند", "th", "🇹🇭"),
     Country("مالزی", "my", "🇲🇾"),
-    Country("اسپانیا", "es", "🇪🇸")
+    Country("اندونزی", "id", "🇮🇩"),
+    Country("سنگاپور", "sg", "🇸🇬"),
+    Country("استرالیا", "au", "🇦🇺"),
+    Country("نیوزیلند", "nz", "🇳🇿"),
+    Country("آفریقای جنوبی", "za", "🇿🇦"),
+    Country("ژاپن", "jp", "🇯🇵")
 )
 
 class MainActivity : ComponentActivity() {
 
-    private var player: MediaPlayer? = null
+    private var channelPlayer: MediaPlayer? = null
+    private var dubPlayer: MediaPlayer? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -100,15 +122,11 @@ class MainActivity : ComponentActivity() {
             var tab by remember { mutableIntStateOf(0) }
 
             var apiKey by remember {
-                mutableStateOf(
-                    prefs.getString("gemini_key", "") ?: ""
-                )
+                mutableStateOf(prefs.getString("gemini_key", "") ?: "")
             }
 
             var backend by remember {
-                mutableStateOf(
-                    prefs.getString("backend", BACKEND) ?: BACKEND
-                )
+                mutableStateOf(prefs.getString("backend", BACKEND) ?: BACKEND)
             }
 
             var inputText by remember { mutableStateOf("") }
@@ -126,16 +144,33 @@ class MainActivity : ComponentActivity() {
                 mutableStateOf(countries[0])
             }
 
-            var channelLimit by remember {
-                mutableIntStateOf(20)
+            var channelVolume by remember {
+                mutableFloatStateOf(0.8f)
             }
 
-            var loading by remember {
-                mutableStateOf(false)
+            var dubVolume by remember {
+                mutableFloatStateOf(1f)
             }
+
+            var channelLimit by remember {
+                mutableIntStateOf(100)
+            }
+
+            var loading by remember { mutableStateOf(false) }
+            var adultUnlocked by remember { mutableStateOf(false) }
+            var showAdultDialog by remember { mutableStateOf(false) }
+            var adultPassword by remember { mutableStateOf("") }
 
             var status by remember {
                 mutableStateOf("به SAFA TV خوش آمدید")
+            }
+
+            LaunchedEffect(channelVolume) {
+                channelPlayer?.setVolume(channelVolume, channelVolume)
+            }
+
+            LaunchedEffect(dubVolume) {
+                dubPlayer?.setVolume(dubVolume, dubVolume)
             }
 
             MaterialTheme(
@@ -146,79 +181,56 @@ class MainActivity : ComponentActivity() {
                     surface = Panel
                 )
             ) {
-
                 Column(
-                    modifier = Modifier
+                    Modifier
                         .fillMaxSize()
                         .background(Navy)
                         .padding(12.dp)
                 ) {
 
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-
-                        Column(
-                            modifier = Modifier.weight(1f)
-                        ) {
-
+                        Column(Modifier.weight(1f)) {
                             Text(
                                 "SAFA TV",
                                 color = Crystal,
                                 fontSize = 29.sp
                             )
-
                             Text(
                                 "GLOBAL CRYSTAL TELEVISION",
                                 color = Cyan,
                                 fontSize = 10.sp
                             )
                         }
-
-                        Text(
-                            "◆ LIVE",
-                            color = Cyan,
-                            fontSize = 13.sp
-                        )
+                        Text("◆ LIVE", color = Cyan)
                     }
 
                     Spacer(Modifier.height(12.dp))
 
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-
-                        listOf(
-                            "شبکه‌ها",
-                            "هوش مصنوعی",
-                            "تنظیمات"
-                        ).forEachIndexed { index, title ->
-
+                        listOf("شبکه‌ها", "هوش مصنوعی", "تنظیمات").forEachIndexed {
+                                index, title ->
                             Card(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable {
-                                        tab = index
-                                    },
+                                Modifier.weight(1f).clickable { tab = index },
                                 shape = RoundedCornerShape(14.dp),
                                 colors = CardDefaults.cardColors(
                                     containerColor =
-                                        if (tab == index)
-                                            Color(0xFF24618B)
-                                        else
-                                            Panel
+                                        if (tab == index) Color(0xFF24618B)
+                                        else Panel
                                 )
                             ) {
-
                                 Text(
                                     title,
                                     color = Crystal,
-                                    fontSize = 12.sp,
                                     modifier = Modifier
                                         .align(Alignment.CenterHorizontally)
-                                        .padding(12.dp)
+                                        .padding(12.dp),
+                                    fontSize = 12.sp
                                 )
                             }
                         }
@@ -229,87 +241,61 @@ class MainActivity : ComponentActivity() {
                     when (tab) {
 
                         0 -> {
-
                             Text(
-                                "شبکه‌های جهانی",
+                                "شبکه‌های تلویزیونی جهان",
                                 color = Crystal,
                                 fontSize = 19.sp
                             )
 
                             Spacer(Modifier.height(8.dp))
 
-                            Text(
-                                "انتخاب کشور",
-                                color = Cyan,
-                                fontSize = 13.sp
-                            )
-
                             LazyRow(
-                                horizontalArrangement =
-                                    Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-
                                 items(countries) { country ->
-
                                     Card(
-                                        modifier = Modifier
+                                        Modifier
                                             .width(100.dp)
                                             .clickable {
-
                                                 selectedCountry = country
                                                 loading = true
-                                                status =
-                                                    "در حال دریافت شبکه‌ها..."
+                                                status = "در حال دریافت شبکه‌ها..."
 
                                                 lifecycleScope.launch {
-
                                                     try {
-
-                                                        val result =
-                                                            withContext(
-                                                                Dispatchers.IO
-                                                            ) {
-                                                                loadChannels(
-                                                                    backend,
-                                                                    country.code
-                                                                )
-                                                            }
+                                                        val result = withContext(
+                                                            Dispatchers.IO
+                                                        ) {
+                                                            loadChannels(
+                                                                backend,
+                                                                country.code
+                                                            )
+                                                        }
 
                                                         channels = result
                                                         selectedChannel = null
-
                                                         status =
                                                             "${result.size} شبکه دریافت شد"
 
                                                     } catch (e: Exception) {
-
-                                                        status =
-                                                            e.message
-                                                                ?: "خطا در دریافت شبکه‌ها"
+                                                        status = e.message ?: "خطای دریافت"
                                                     }
-
                                                     loading = false
                                                 }
                                             },
-                                        shape = RoundedCornerShape(15.dp),
+                                        shape = RoundedCornerShape(16.dp),
                                         colors = CardDefaults.cardColors(
                                             containerColor = Panel
                                         )
                                     ) {
-
                                         Column(
-                                            modifier = Modifier
+                                            Modifier
                                                 .fillMaxWidth()
+                                                .background(Glass)
                                                 .padding(10.dp),
-                                            horizontalAlignment =
-                                                Alignment.CenterHorizontally
+                                            horizontalAlignment = Alignment.CenterHorizontally
                                         ) {
-
-                                            Text(
-                                                country.flag,
-                                                fontSize = 27.sp
-                                            )
-
+                                            Text(country.flag, fontSize = 29.sp)
                                             Text(
                                                 country.name,
                                                 color = Crystal,
@@ -320,219 +306,162 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
 
-                            Spacer(Modifier.height(12.dp))
+                            Spacer(Modifier.height(10.dp))
 
                             Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(14.dp),
+                                Modifier.fillMaxWidth(),
                                 colors = CardDefaults.cardColors(
                                     containerColor = Panel
                                 )
                             ) {
+                                Column(Modifier.padding(12.dp)) {
+                                    Text(
+                                        "صدای شبکه: ${(channelVolume * 100).toInt()}٪",
+                                        color = Crystal
+                                    )
+                                    Slider(
+                                        value = channelVolume,
+                                        onValueChange = { channelVolume = it }
+                                    )
 
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(10.dp),
-                                    verticalAlignment =
-                                        Alignment.CenterVertically,
-                                    horizontalArrangement =
-                                        Arrangement.SpaceBetween
-                                ) {
-
-                                    Column {
-
-                                        Text(
-                                            "تعداد شبکه‌های نمایشی",
-                                            color = Crystal,
-                                            fontSize = 12.sp
-                                        )
-
-                                        Text(
-                                            "$channelLimit شبکه",
-                                            color = Cyan,
-                                            fontSize = 17.sp
-                                        )
-                                    }
-
-                                    Row(
-                                        horizontalArrangement =
-                                            Arrangement.spacedBy(8.dp)
-                                    ) {
-
-                                        Button(
-                                            onClick = {
-                                                channelLimit =
-                                                    (channelLimit - 10)
-                                                        .coerceAtLeast(10)
-                                            }
-                                        ) {
-                                            Text("−")
-                                        }
-
-                                        Button(
-                                            onClick = {
-                                                channelLimit =
-                                                    (channelLimit + 10)
-                                                        .coerceAtMost(500)
-                                            }
-                                        ) {
-                                            Text("+")
-                                        }
-
-                                        Button(
-                                            onClick = {
-                                                loading = true
-
-                                                lifecycleScope.launch {
-                                                    try {
-                                                        channels =
-                                                            withContext(
-                                                                Dispatchers.IO
-                                                            ) {
-                                                                loadChannels(
-                                                                    backend,
-                                                                    selectedCountry.code
-                                                                )
-                                                            }
-
-                                                        status =
-                                                            "فهرست شبکه‌ها به‌روز شد"
-
-                                                    } catch (e: Exception) {
-                                                        status =
-                                                            e.message ?: "خطا"
-                                                    }
-
-                                                    loading = false
-                                                }
-                                            }
-                                        ) {
-                                            Text("↻")
-                                        }
-                                    }
+                                    Text(
+                                        "صدای دوبله: ${(dubVolume * 100).toInt()}٪",
+                                        color = Cyan
+                                    )
+                                    Slider(
+                                        value = dubVolume,
+                                        onValueChange = { dubVolume = it }
+                                    )
                                 }
                             }
 
                             Spacer(Modifier.height(8.dp))
 
-                            Text(
-                                "${selectedCountry.flag} ${selectedCountry.name} | ${channels.size} شبکه",
-                                color = Cyan,
-                                fontSize = 13.sp
-                            )
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    "${selectedCountry.flag} ${selectedCountry.name} | ${channels.size} شبکه",
+                                    color = Cyan,
+                                    fontSize = 12.sp
+                                )
+
+                                Row {
+                                    TextButton(
+                                        onClick = {
+                                            channelLimit =
+                                                (channelLimit - 20).coerceAtLeast(20)
+                                        }
+                                    ) { Text("−") }
+
+                                    Text(
+                                        "$channelLimit",
+                                        color = White,
+                                        modifier = Modifier.align(Alignment.CenterVertically)
+                                    )
+
+                                    TextButton(
+                                        onClick = {
+                                            channelLimit =
+                                                (channelLimit + 20).coerceAtMost(500)
+                                        }
+                                    ) { Text("+") }
+                                }
+                            }
 
                             LazyColumn(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth()
+                                Modifier.weight(1f).fillMaxWidth()
                             ) {
-
                                 items(channels.take(channelLimit)) { channel ->
-
                                     Card(
-                                        modifier = Modifier
+                                        Modifier
                                             .fillMaxWidth()
                                             .padding(vertical = 3.dp)
                                             .clickable {
-
                                                 selectedChannel = channel
-
-                                                playChannel(channel.url)
-
-                                                status =
-                                                    "در حال پخش ${channel.name}"
+                                                playChannel(channel.url, channelVolume)
+                                                status = "در حال پخش ${channel.name}"
                                             },
-                                        shape = RoundedCornerShape(12.dp),
                                         colors = CardDefaults.cardColors(
                                             containerColor =
                                                 if (selectedChannel == channel)
                                                     Color(0xFF245B80)
-                                                else
-                                                    Panel
+                                                else Panel
                                         )
                                     ) {
-
                                         Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(12.dp),
-                                            verticalAlignment =
-                                                Alignment.CenterVertically
+                                            Modifier.padding(12.dp),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-
-                                            Text(
-                                                "▶",
-                                                color = Cyan
-                                            )
-
+                                            Text("▶", color = Cyan)
                                             Spacer(Modifier.width(10.dp))
-
                                             Text(
                                                 channel.name,
                                                 color = White,
                                                 modifier = Modifier.weight(1f)
                                             )
-
-                                            Text(
-                                                "LIVE",
-                                                color = Cyan,
-                                                fontSize = 10.sp
-                                            )
+                                            Text("LIVE", color = Cyan, fontSize = 10.sp)
                                         }
                                     }
                                 }
                             }
 
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement =
-                                    Arrangement.SpaceBetween
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
+                                Button(onClick = {
+                                    channelPlayer?.pause()
+                                    status = "پخش شبکه متوقف شد"
+                                }) { Text("توقف شبکه") }
 
-                                Button(
-                                    onClick = {
-                                        player?.pause()
-                                        status = "پخش متوقف شد"
-                                    }
-                                ) {
-                                    Text("توقف")
-                                }
+                                Button(onClick = {
+                                    channelPlayer?.start()
+                                }) { Text("ادامه") }
 
-                                Button(
-                                    onClick = {
-                                        player?.start()
-                                        status = "ادامه پخش"
-                                    }
-                                ) {
-                                    Text("ادامه")
-                                }
+                                Button(onClick = {
+                                    channelPlayer?.release()
+                                    channelPlayer = null
+                                    selectedChannel = null
+                                    status = "پخش بسته شد"
+                                }) { Text("بستن") }
+                            }
 
-                                Button(
-                                    onClick = {
-                                        player?.release()
-                                        player = null
-                                        selectedChannel = null
-                                        status = "پخش بسته شد"
+                            OutlinedButton(
+                                onClick = {
+                                    if (adultUnlocked) {
+                                        adultUnlocked = false
+                                        status = "بخش +۱۸ قفل شد"
+                                    } else {
+                                        showAdultDialog = true
                                     }
-                                ) {
-                                    Text("بستن")
-                                }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    if (adultUnlocked) "قفل‌کردن بخش +۱۸"
+                                    else "🔞 ورود به بخش +۱۸",
+                                    color = Crystal
+                                )
+                            }
+
+                            if (adultUnlocked) {
+                                Text(
+                                    "بخش +۱۸ باز است. فقط محتوای مجاز و دارای محدودیت سنی قابل نمایش است.",
+                                    color = Cyan,
+                                    fontSize = 11.sp
+                                )
                             }
                         }
 
                         1 -> {
-
                             Column(
-                                modifier = Modifier
+                                Modifier
                                     .fillMaxSize()
-                                    .background(
-                                        Glass,
-                                        RoundedCornerShape(18.dp)
-                                    )
+                                    .background(Glass, RoundedCornerShape(18.dp))
                                     .padding(14.dp)
                             ) {
-
                                 Text(
                                     "هوش مصنوعی و دوبله",
                                     color = Crystal,
@@ -541,63 +470,39 @@ class MainActivity : ComponentActivity() {
 
                                 Spacer(Modifier.height(12.dp))
 
-                                Text(
-                                    "متن مورد نظر برای ترجمه فارسی:",
-                                    color = White
-                                )
+                                Text("متن برای ترجمه فارسی:", color = White)
 
                                 BasicTextField(
                                     value = inputText,
-                                    onValueChange = {
-                                        inputText = it
-                                    },
+                                    onValueChange = { inputText = it },
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(120.dp)
-                                        .background(
-                                            Panel,
-                                            RoundedCornerShape(12.dp)
-                                        )
+                                        .background(Panel, RoundedCornerShape(12.dp))
                                         .padding(12.dp),
-                                    textStyle =
-                                        androidx.compose.ui.text.TextStyle(
-                                            color = White,
-                                            fontSize = 16.sp
-                                        )
+                                    textStyle = androidx.compose.ui.text.TextStyle(
+                                        color = White,
+                                        fontSize = 16.sp
+                                    )
                                 )
 
                                 Spacer(Modifier.height(12.dp))
 
                                 Button(
-                                    enabled = !loading &&
-                                        inputText.isNotBlank(),
+                                    enabled = !loading && inputText.isNotBlank(),
                                     onClick = {
-
                                         loading = true
-
                                         lifecycleScope.launch {
-
                                             try {
-
-                                                translatedText =
-                                                    withContext(
-                                                        Dispatchers.IO
-                                                    ) {
-                                                        translate(
-                                                            backend,
-                                                            inputText,
-                                                            apiKey
-                                                        )
-                                                    }
-
+                                                translatedText = withContext(
+                                                    Dispatchers.IO
+                                                ) {
+                                                    translate(backend, inputText, apiKey)
+                                                }
                                                 status = "ترجمه موفق بود"
-
                                             } catch (e: Exception) {
-
-                                                status =
-                                                    e.message ?: "خطای ترجمه"
+                                                status = e.message ?: "خطای ترجمه"
                                             }
-
                                             loading = false
                                         }
                                     },
@@ -608,10 +513,7 @@ class MainActivity : ComponentActivity() {
 
                                 Spacer(Modifier.height(12.dp))
 
-                                Text(
-                                    "متن ترجمه‌شده:",
-                                    color = Crystal
-                                )
+                                Text("متن ترجمه‌شده:", color = Crystal)
 
                                 Text(
                                     translatedText.ifBlank {
@@ -620,82 +522,71 @@ class MainActivity : ComponentActivity() {
                                     color = White,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(
-                                            Panel,
-                                            RoundedCornerShape(12.dp)
-                                        )
+                                        .background(Panel, RoundedCornerShape(12.dp))
                                         .padding(12.dp)
                                 )
 
                                 Spacer(Modifier.height(12.dp))
 
+                                Text(
+                                    "صدای دوبله: ${(dubVolume * 100).toInt()}٪",
+                                    color = Cyan
+                                )
+
+                                Slider(
+                                    value = dubVolume,
+                                    onValueChange = { dubVolume = it }
+                                )
+
                                 Button(
-                                    enabled = !loading &&
-                                        translatedText.isNotBlank(),
+                                    enabled = !loading && translatedText.isNotBlank(),
                                     onClick = {
-
                                         loading = true
-
                                         lifecycleScope.launch {
-
                                             try {
-
-                                                val audio =
-                                                    withContext(
-                                                        Dispatchers.IO
-                                                    ) {
-                                                        generateSpeech(
-                                                            backend,
-                                                            translatedText
-                                                        )
-                                                    }
-
-                                                playAudio(audio)
-
-                                                status =
-                                                    "صدای دوبله در حال پخش است"
-
+                                                val audio = withContext(
+                                                    Dispatchers.IO
+                                                ) {
+                                                    generateSpeech(backend, translatedText)
+                                                }
+                                                playDub(audio, dubVolume)
+                                                status = "صدای دوبله در حال پخش است"
                                             } catch (e: Exception) {
-
-                                                status =
-                                                    e.message ?: "خطای تولید صدا"
+                                                status = e.message ?: "خطای تولید صدا"
                                             }
-
                                             loading = false
                                         }
                                     },
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text("🔊 تولید صدای دوبله فارسی")
+                                    Text("🔊 پخش صدای دوبله")
                                 }
 
-                                Spacer(Modifier.height(12.dp))
+                                Button(
+                                    onClick = {
+                                        dubPlayer?.pause()
+                                        status = "دوبله متوقف شد"
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("توقف دوبله")
+                                }
 
                                 if (loading) {
-                                    CircularProgressIndicator(
-                                        color = Cyan
-                                    )
+                                    CircularProgressIndicator(color = Cyan)
                                 }
 
-                                Text(
-                                    status,
-                                    color = Cyan
-                                )
+                                Text(status, color = Cyan)
                             }
                         }
 
                         2 -> {
-
                             Column(
-                                modifier = Modifier
+                                Modifier
                                     .fillMaxSize()
-                                    .background(
-                                        Glass,
-                                        RoundedCornerShape(18.dp)
-                                    )
+                                    .background(Glass, RoundedCornerShape(18.dp))
                                     .padding(14.dp)
                             ) {
-
                                 Text(
                                     "تنظیمات SAFA TV",
                                     color = Crystal,
@@ -704,70 +595,63 @@ class MainActivity : ComponentActivity() {
 
                                 Spacer(Modifier.height(18.dp))
 
-                                Text(
-                                    "کلید اختصاصی Gemini",
-                                    color = White
-                                )
+                                Text("کلید اختصاصی Gemini", color = White)
 
                                 BasicTextField(
                                     value = apiKey,
-                                    onValueChange = {
-                                        apiKey = it
-                                    },
+                                    onValueChange = { apiKey = it },
+                                    visualTransformation = PasswordVisualTransformation(),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(
-                                            Panel,
-                                            RoundedCornerShape(12.dp)
-                                        )
+                                        .background(Panel, RoundedCornerShape(12.dp))
                                         .padding(14.dp),
-                                    textStyle =
-                                        androidx.compose.ui.text.TextStyle(
-                                            color = White
-                                        )
+                                    textStyle = androidx.compose.ui.text.TextStyle(
+                                        color = White
+                                    )
                                 )
 
-                                Spacer(Modifier.height(18.dp))
+                                Spacer(Modifier.height(16.dp))
 
-                                Text(
-                                    "آدرس سرور",
-                                    color = White
-                                )
+                                Text("آدرس سرور", color = White)
 
                                 BasicTextField(
                                     value = backend,
-                                    onValueChange = {
-                                        backend = it
-                                    },
+                                    onValueChange = { backend = it },
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(
-                                            Panel,
-                                            RoundedCornerShape(12.dp)
-                                        )
+                                        .background(Panel, RoundedCornerShape(12.dp))
                                         .padding(14.dp),
-                                    textStyle =
-                                        androidx.compose.ui.text.TextStyle(
-                                            color = White
-                                        )
+                                    textStyle = androidx.compose.ui.text.TextStyle(
+                                        color = White
+                                    )
                                 )
 
-                                Spacer(Modifier.height(20.dp))
+                                Spacer(Modifier.height(16.dp))
+
+                                Text(
+                                    "صدای شبکه: ${(channelVolume * 100).toInt()}٪",
+                                    color = Crystal
+                                )
+                                Slider(
+                                    value = channelVolume,
+                                    onValueChange = { channelVolume = it }
+                                )
+
+                                Text(
+                                    "صدای دوبله: ${(dubVolume * 100).toInt()}٪",
+                                    color = Cyan
+                                )
+                                Slider(
+                                    value = dubVolume,
+                                    onValueChange = { dubVolume = it }
+                                )
 
                                 Button(
                                     onClick = {
-
                                         prefs.edit()
-                                            .putString(
-                                                "gemini_key",
-                                                apiKey
-                                            )
-                                            .putString(
-                                                "backend",
-                                                backend
-                                            )
+                                            .putString("gemini_key", apiKey)
+                                            .putString("backend", backend)
                                             .apply()
-
                                         status = "تنظیمات ذخیره شدند"
                                     },
                                     modifier = Modifier.fillMaxWidth()
@@ -775,17 +659,10 @@ class MainActivity : ComponentActivity() {
                                     Text("ذخیره تنظیمات")
                                 }
 
-                                Spacer(Modifier.height(12.dp))
-
-                                Text(
-                                    status,
-                                    color = Cyan
-                                )
+                                Text(status, color = Cyan)
                             }
                         }
                     }
-
-                    Spacer(Modifier.height(5.dp))
 
                     Text(
                         "SAFA TV • CRYSTAL BLUE",
@@ -795,6 +672,44 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
+
+            if (showAdultDialog) {
+                AlertDialog(
+                    onDismissRequest = { showAdultDialog = false },
+                    title = { Text("بخش محدودیت سنی") },
+                    text = {
+                        Column {
+                            Text("برای ورود، تأیید کن که سن قانونی را داری.")
+                            Spacer(Modifier.height(8.dp))
+                            Text("رمز ورود:")
+                            BasicTextField(
+                                value = adultPassword,
+                                onValueChange = { adultPassword = it },
+                                visualTransformation = PasswordVisualTransformation()
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                if (adultPassword == "1800") {
+                                    adultUnlocked = true
+                                    status = "بخش +۱۸ باز شد"
+                                } else {
+                                    status = "رمز ورود اشتباه است"
+                                }
+                                adultPassword = ""
+                                showAdultDialog = false
+                            }
+                        ) { Text("ورود") }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = { showAdultDialog = false }
+                        ) { Text("انصراف") }
+                    }
+                )
+            }
         }
     }
 
@@ -803,8 +718,7 @@ class MainActivity : ComponentActivity() {
         code: String
     ): List<TVChannel> {
 
-        val type =
-            if (code == "fas") "languages" else "countries"
+        val type = if (code == "fas") "languages" else "countries"
 
         val connection = URL(
             "${backend.trimEnd('/')}/channels?type=$type&code=$code"
@@ -814,7 +728,6 @@ class MainActivity : ComponentActivity() {
         connection.readTimeout = 30000
 
         try {
-
             val responseCode = connection.responseCode
 
             if (responseCode !in 200..299) {
@@ -826,13 +739,12 @@ class MainActivity : ComponentActivity() {
                 .use { it.readText() }
 
             val result = mutableListOf<TVChannel>()
-
             var name = "TV Channel"
 
-            content.lines().forEach { line ->
+            content.lines().forEach { rawLine ->
+                val line = rawLine.trim()
 
                 when {
-
                     line.startsWith("#EXTINF") -> {
                         name = line.substringAfterLast(",")
                             .trim()
@@ -841,22 +753,19 @@ class MainActivity : ComponentActivity() {
 
                     line.startsWith("http://") ||
                     line.startsWith("https://") -> {
-
                         result.add(
                             TVChannel(
                                 name = name,
-                                url = line.trim(),
+                                url = line,
                                 country = code
                             )
                         )
-
                         name = "TV Channel"
                     }
                 }
             }
 
             return result
-
         } finally {
             connection.disconnect()
         }
@@ -876,14 +785,9 @@ class MainActivity : ComponentActivity() {
         connection.doOutput = true
         connection.connectTimeout = 30000
         connection.readTimeout = 60000
-
-        connection.setRequestProperty(
-            "Content-Type",
-            "application/json"
-        )
+        connection.setRequestProperty("Content-Type", "application/json")
 
         try {
-
             val body = JSONObject()
                 .put("text", text)
                 .put("provider", "gemini")
@@ -893,29 +797,22 @@ class MainActivity : ComponentActivity() {
                 it.write(body.toString().toByteArray(Charsets.UTF_8))
             }
 
+            val code = connection.responseCode
             val stream =
-                if (connection.responseCode in 200..299)
-                    connection.inputStream
-                else
-                    connection.errorStream
+                if (code in 200..299) connection.inputStream
+                else connection.errorStream
 
-            val result = stream.bufferedReader()
-                .use { it.readText() }
+            val result = stream.bufferedReader().use { it.readText() }
 
-            if (connection.responseCode !in 200..299) {
-                throw Exception(result)
-            }
+            if (code !in 200..299) throw Exception(result)
 
             val json = JSONObject(result)
 
             if (!json.optBoolean("success", false)) {
-                throw Exception(
-                    json.optString("error", "خطای ترجمه")
-                )
+                throw Exception(json.optString("error", "خطای ترجمه"))
             }
 
             return json.optString("translated_text")
-
         } finally {
             connection.disconnect()
         }
@@ -934,89 +831,61 @@ class MainActivity : ComponentActivity() {
         connection.doOutput = true
         connection.connectTimeout = 30000
         connection.readTimeout = 120000
-
-        connection.setRequestProperty(
-            "Content-Type",
-            "application/json"
-        )
+        connection.setRequestProperty("Content-Type", "application/json")
 
         try {
-
-            val body = JSONObject()
-                .put("text", text)
+            val body = JSONObject().put("text", text)
 
             connection.outputStream.use {
                 it.write(body.toString().toByteArray(Charsets.UTF_8))
             }
 
             if (connection.responseCode !in 200..299) {
-
                 val error = connection.errorStream
                     ?.bufferedReader()
                     ?.use { it.readText() }
 
-                throw Exception(
-                    error ?: "خطای تولید صدای دوبله"
-                )
+                throw Exception(error ?: "خطای تولید صدا")
             }
 
-            return connection.inputStream.use {
-                it.readBytes()
-            }
-
+            return connection.inputStream.use { it.readBytes() }
         } finally {
             connection.disconnect()
         }
     }
 
-    private fun playAudio(audio: ByteArray) {
-
-        val file = java.io.File(
-            cacheDir,
-            "safa_voice.mp3"
-        )
-
+    private fun playDub(audio: ByteArray, volume: Float) {
+        val file = java.io.File(cacheDir, "safa_voice.mp3")
         file.writeBytes(audio)
 
-        player?.release()
+        dubPlayer?.release()
 
-        player = MediaPlayer().apply {
+        dubPlayer = MediaPlayer().apply {
             setDataSource(file.absolutePath)
-            setOnPreparedListener {
-                it.start()
-            }
-            setOnErrorListener { _, _, _ ->
-                true
-            }
+            setVolume(volume, volume)
+            setOnPreparedListener { it.start() }
+            setOnErrorListener { _, _, _ -> true }
             prepareAsync()
         }
     }
 
-    private fun playChannel(url: String) {
+    private fun playChannel(url: String, volume: Float) {
+        channelPlayer?.release()
 
-        player?.release()
-
-        player = MediaPlayer().apply {
-
+        channelPlayer = MediaPlayer().apply {
             setDataSource(url)
-
-            setOnPreparedListener {
-                it.start()
-            }
-
-            setOnErrorListener { _, _, _ ->
-                true
-            }
-
+            setVolume(volume, volume)
+            setOnPreparedListener { it.start() }
+            setOnErrorListener { _, _, _ -> true }
             prepareAsync()
         }
     }
 
     override fun onDestroy() {
-
-        player?.release()
-        player = null
-
+        channelPlayer?.release()
+        dubPlayer?.release()
+        channelPlayer = null
+        dubPlayer = null
         super.onDestroy()
     }
 }
