@@ -24,10 +24,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -40,10 +38,15 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -144,6 +147,7 @@ private fun SafaScreen() {
     }
 
     var search by remember { mutableStateOf("") }
+
     var status by remember {
         mutableStateOf("به SAFA TV خوش آمدید")
     }
@@ -171,9 +175,35 @@ private fun SafaScreen() {
     var aiBusy by remember { mutableStateOf(false) }
 
     var ttsReady by remember { mutableStateOf(false) }
+    var retryCount by remember { mutableIntStateOf(0) }
 
-    val player = remember {
-        ExoPlayer.Builder(context).build()
+    // تنظیمات شبکه و پخش‌کننده
+    val exoPlayer = remember {
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent("SAFA-TV-Android/1.3")
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(30000)
+            .setReadTimeoutMs(45000)
+
+        val mediaSourceFactory =
+            DefaultMediaSourceFactory(httpFactory)
+                .setLoadErrorHandlingPolicy(
+                    DefaultLoadErrorHandlingPolicy(4)
+                )
+
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                15000,
+                50000,
+                1500,
+                5000
+            )
+            .build()
+
+        ExoPlayer.Builder(context)
+            .setMediaSourceFactory(mediaSourceFactory)
+            .setLoadControl(loadControl)
+            .build()
     }
 
     val tts = remember {
@@ -182,35 +212,67 @@ private fun SafaScreen() {
         }
     }
 
-    DisposableEffect(player) {
+    DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
 
             override fun onPlayerError(error: PlaybackException) {
-                playerStatus =
-                    "خطای پخش: ${error.errorCodeName}"
+                val failedChannel = selectedChannel
+
+                if (retryCount < 2 && failedChannel != null) {
+                    retryCount++
+
+                    playerStatus =
+                        "اتصال ناموفق؛ تلاش مجدد $retryCount از ۲"
+
+                    scope.launch {
+                        delay(1800)
+
+                        if (
+                            selectedChannel?.url == failedChannel.url
+                        ) {
+                            exoPlayer.prepare()
+                            exoPlayer.playWhenReady = true
+                        }
+                    }
+                } else {
+                    playerStatus =
+                        "پخش ناموفق بود: ${error.errorCodeName}"
+
+                    status =
+                        "این شبکه ممکن است آفلاین یا محدود شده باشد"
+                }
             }
 
             override fun onPlaybackStateChanged(state: Int) {
                 playerStatus = when (state) {
                     Player.STATE_BUFFERING ->
-                        "در حال بارگذاری شبکه..."
+                        "در حال بارگذاری تصویر و صدا..."
 
                     Player.STATE_READY ->
-                        "شبکه آماده پخش است"
+                        "اتصال برقرار شد؛ آماده پخش"
 
                     Player.STATE_ENDED ->
                         "پخش پایان یافت"
 
+                    Player.STATE_IDLE ->
+                        "آماده پخش"
+
                     else -> playerStatus
+                }
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) {
+                    playerStatus = "در حال پخش شبکه"
                 }
             }
         }
 
-        player.addListener(listener)
+        exoPlayer.addListener(listener)
 
         onDispose {
-            player.removeListener(listener)
-            player.release()
+            exoPlayer.removeListener(listener)
+            exoPlayer.release()
             tts.stop()
             tts.shutdown()
         }
@@ -219,9 +281,11 @@ private fun SafaScreen() {
     fun closePlayer() {
         fullScreen = false
         zoomed = false
-        player.pause()
-        player.stop()
+        exoPlayer.pause()
+        exoPlayer.stop()
         selectedChannel = null
+        retryCount = 0
+        playerStatus = "آماده پخش"
     }
 
     fun playChannel(channel: TVChannel) {
@@ -231,12 +295,15 @@ private fun SafaScreen() {
         }
 
         try {
+            retryCount = 0
             selectedChannel = channel
             playerStatus = "در حال اتصال به ${channel.name}"
 
-            val mediaItem = if (
-                channel.url.contains(".m3u8", ignoreCase = true)
-            ) {
+            val isHls = channel.url
+                .lowercase(Locale.ROOT)
+                .contains(".m3u8")
+
+            val mediaItem = if (isHls) {
                 MediaItem.Builder()
                     .setUri(channel.url)
                     .setMimeType(MimeTypes.APPLICATION_M3U8)
@@ -245,12 +312,15 @@ private fun SafaScreen() {
                 MediaItem.fromUri(channel.url)
             }
 
-            player.setMediaItem(mediaItem)
-            player.prepare()
-            player.playWhenReady = true
+            exoPlayer.stop()
+            exoPlayer.clearMediaItems()
+            exoPlayer.setMediaItem(mediaItem)
+            exoPlayer.prepare()
+            exoPlayer.playWhenReady = true
 
         } catch (e: Exception) {
-            playerStatus = "خطا در باز کردن لینک شبکه"
+            playerStatus =
+                "خطا در باز کردن شبکه: ${e.message ?: "نامشخص"}"
         }
     }
 
@@ -351,7 +421,8 @@ private fun SafaScreen() {
             language == TextToSpeech.LANG_MISSING_DATA ||
             language == TextToSpeech.LANG_NOT_SUPPORTED
         ) {
-            status = "زبان فارسی در موتور گفتار دستگاه پشتیبانی نمی‌شود"
+            status =
+                "زبان فارسی در موتور گفتار دستگاه پشتیبانی نمی‌شود"
             return
         }
 
@@ -397,8 +468,14 @@ private fun SafaScreen() {
             speechLauncher.launch(intent)
 
         } catch (e: Exception) {
-            status = "تشخیص گفتار در این دستگاه در دسترس نیست"
+            status =
+                "تشخیص گفتار در این دستگاه در دسترس نیست"
         }
+    }
+
+    // دریافت خودکار شبکه‌های فارسی هنگام اجرای برنامه
+    LaunchedEffect(Unit) {
+        loadCountry(countries.first())
     }
 
     BackHandler(
@@ -502,7 +579,8 @@ private fun SafaScreen() {
             ) {
                 items(countries) { country ->
                     FilterChip(
-                        selected = selectedCountry.code == country.code,
+                        selected =
+                            selectedCountry.code == country.code,
                         onClick = {
                             loadCountry(country)
                         },
@@ -592,32 +670,39 @@ private fun SafaScreen() {
                             }
                         }
 
-                        AndroidView(
-                            factory = { viewContext ->
-                                PlayerView(viewContext).apply {
-                                    player = this@SafaScreenPlayer(player)
-                                    useController = true
-                                    resizeMode =
+                        // در حالت تمام‌صفحه، PlayerView دوم ساخته نمی‌شود.
+                        if (!fullScreen) {
+                            AndroidView(
+                                factory = { viewContext ->
+                                    PlayerView(viewContext).apply {
+                                        this.player = exoPlayer
+                                        useController = true
+                                        controllerAutoShow = true
+                                        setShowBuffering(
+                                            PlayerView.SHOW_BUFFERING_ALWAYS
+                                        )
+                                        resizeMode =
+                                            if (zoomed) {
+                                                AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                            } else {
+                                                AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                            }
+                                    }
+                                },
+                                update = { view ->
+                                    view.player = exoPlayer
+                                    view.resizeMode =
                                         if (zoomed) {
                                             AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                                         } else {
                                             AspectRatioFrameLayout.RESIZE_MODE_FIT
                                         }
-                                }
-                            },
-                            update = { view ->
-                                view.player = player
-                                view.resizeMode =
-                                    if (zoomed) {
-                                        AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                                    } else {
-                                        AspectRatioFrameLayout.RESIZE_MODE_FIT
-                                    }
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f)
-                        )
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                            )
+                        }
 
                         Text(
                             playerStatus,
@@ -629,7 +714,8 @@ private fun SafaScreen() {
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement =
+                                Arrangement.SpaceBetween
                         ) {
                             TextButton(onClick = {
                                 playChannel(current)
@@ -638,13 +724,13 @@ private fun SafaScreen() {
                             }
 
                             TextButton(onClick = {
-                                player.pause()
+                                exoPlayer.pause()
                             }) {
                                 Text("توقف")
                             }
 
                             TextButton(onClick = {
-                                player.play()
+                                exoPlayer.play()
                             }) {
                                 Text("ادامه پخش")
                             }
@@ -749,7 +835,8 @@ private fun SafaScreen() {
 
                 onDispose {
                     if (oldOrientation != null) {
-                        activity?.requestedOrientation = oldOrientation
+                        activity?.requestedOrientation =
+                            oldOrientation
                     }
                 }
             }
@@ -763,8 +850,12 @@ private fun SafaScreen() {
                 AndroidView(
                     factory = { viewContext ->
                         PlayerView(viewContext).apply {
-                            player = this@SafaScreenPlayer(player)
+                            this.player = exoPlayer
                             useController = true
+                            controllerAutoShow = true
+                            setShowBuffering(
+                                PlayerView.SHOW_BUFFERING_ALWAYS
+                            )
                             resizeMode =
                                 if (zoomed) {
                                     AspectRatioFrameLayout.RESIZE_MODE_ZOOM
@@ -774,7 +865,7 @@ private fun SafaScreen() {
                         }
                     },
                     update = { view ->
-                        view.player = player
+                        view.player = exoPlayer
                         view.resizeMode =
                             if (zoomed) {
                                 AspectRatioFrameLayout.RESIZE_MODE_ZOOM
@@ -846,7 +937,8 @@ private fun SafaScreen() {
                                 .putString("gemini_key", aiKey)
                                 .apply()
 
-                            status = "کلید روی این دستگاه ذخیره شد"
+                            status =
+                                "کلید روی این دستگاه ذخیره شد"
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -866,7 +958,8 @@ private fun SafaScreen() {
                     )
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement =
+                            Arrangement.spacedBy(8.dp)
                     ) {
 
                         OutlinedButton(onClick = {
@@ -973,14 +1066,22 @@ private suspend fun downloadM3u(
             connectTimeout = 20000
             readTimeout = 30000
             requestMethod = "GET"
-            setRequestProperty("User-Agent", "SAFA-TV/1.2")
+            instanceFollowRedirects = true
+            setRequestProperty(
+                "User-Agent",
+                "SAFA-TV-Android/1.3"
+            )
+            setRequestProperty(
+                "Accept",
+                "*/*"
+            )
         }
 
     try {
-        val code = connection.responseCode
+        val responseCode = connection.responseCode
 
-        if (code !in 200..299) {
-            throw IllegalStateException("HTTP $code")
+        if (responseCode !in 200..299) {
+            throw IllegalStateException("HTTP $responseCode")
         }
 
         connection.inputStream
