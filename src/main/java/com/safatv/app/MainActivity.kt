@@ -4,14 +4,14 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
 import android.speech.RecognizerIntent
-import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -50,9 +50,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.Locale
 
 private val Night = Color(0xFF061426)
 private val Panel = Color(0xFF102B49)
@@ -60,7 +60,11 @@ private val Crystal = Color(0xFFBDEFFF)
 private val Blue = Color(0xFF38BDF8)
 private val Muted = Color(0xFFA9C9DF)
 private val Gold = Color(0xFF8FE8FF)
+
 private const val ADULT_PASSWORD = "2027"
+
+private const val WORKER_URL =
+    "https://safa-tv.reza1400sho1400.workers.dev"
 
 private data class Country(
     val name: String,
@@ -197,7 +201,7 @@ private fun SafaScreen() {
 
     val exoPlayer = remember {
         val httpFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent("SAFA-TV-Android/1.4")
+            .setUserAgent("SAFA-TV-Android/2.0")
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(30000)
             .setReadTimeoutMs(45000)
@@ -210,13 +214,11 @@ private fun SafaScreen() {
     }
 
     DisposableEffect(exoPlayer) {
-
         val listener = object : Player.Listener {
 
             override fun onPlayerError(error: PlaybackException) {
                 if (retryCount < 1) {
                     retryCount++
-
                     exoPlayer.seekToDefaultPosition()
                     exoPlayer.prepare()
                     exoPlayer.play()
@@ -227,17 +229,14 @@ private fun SafaScreen() {
 
             override fun onPlaybackStateChanged(state: Int) {
                 when (state) {
-                    Player.STATE_BUFFERING -> {
-                        status = "در حال بارگذاری شبکه..."
-                    }
+                    Player.STATE_BUFFERING ->
+                        status = "در حال بارگذاری..."
 
-                    Player.STATE_READY -> {
+                    Player.STATE_READY ->
                         status = "پخش آماده است"
-                    }
 
-                    Player.STATE_ENDED -> {
+                    Player.STATE_ENDED ->
                         status = "پخش شبکه پایان یافت"
-                    }
                 }
             }
         }
@@ -247,21 +246,6 @@ private fun SafaScreen() {
         onDispose {
             exoPlayer.removeListener(listener)
             exoPlayer.release()
-        }
-    }
-
-    val tts = remember {
-        TextToSpeech(context) { result ->
-            if (result == TextToSpeech.SUCCESS) {
-                ttsLanguageReady = true
-            }
-        }
-    }
-
-    DisposableEffect(tts) {
-        onDispose {
-            tts.stop()
-            tts.shutdown()
         }
     }
 
@@ -290,7 +274,10 @@ private fun SafaScreen() {
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 try {
-                    downloadChannels(country.code, country.isLanguage)
+                    downloadChannels(
+                        country.code,
+                        country.isLanguage
+                    )
                 } catch (e: Exception) {
                     emptyList()
                 }
@@ -301,11 +288,15 @@ private fun SafaScreen() {
             selectedChannel = null
 
             status = if (result.isEmpty()) {
-                "شبکه‌ای دریافت نشد؛ اینترنت یا فهرست را بررسی کنید"
+                "شبکه‌ای دریافت نشد؛ اتصال اینترنت را بررسی کنید"
             } else {
                 "${result.size} شبکه دریافت شد"
             }
         }
+    }
+
+    fun refreshChannels() {
+        loadCountry(selectedCountry)
     }
 
     fun loadCustomPlaylist() {
@@ -392,10 +383,9 @@ private fun SafaScreen() {
             exoPlayer.prepare()
             exoPlayer.playWhenReady = true
 
-            // انتخاب شبکه باعث چرخش گوشی یا تمام‌صفحه شدن نمی‌شود.
             status = "در حال اتصال به ${channel.name}..."
         } catch (e: Exception) {
-            status = "خطا در شروع پخش: ${e.message ?: "نامشخص"}"
+            status = "خطا در شروع پخش: ${e.message}"
         }
     }
 
@@ -411,7 +401,10 @@ private fun SafaScreen() {
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 try {
-                    callGemini("فقط کلمه OK را بنویس.", geminiKey)
+                    callWorkerTranslate(
+                        "فقط کلمه OK را بنویس.",
+                        geminiKey
+                    )
                 } catch (e: Exception) {
                     "ERROR: ${e.message ?: "ارتباط ناموفق"}"
                 }
@@ -421,9 +414,9 @@ private fun SafaScreen() {
             geminiConnected = !result.startsWith("ERROR:")
 
             status = if (geminiConnected) {
-                "اتصال Gemini با موفقیت آزمایش شد"
+                "اتصال Gemini از طریق سرور تأیید شد"
             } else {
-                "اتصال Gemini ناموفق بود: ${result.removePrefix("ERROR: ")}"
+                "خطای Gemini: ${result.removePrefix("ERROR: ")}"
             }
         }
     }
@@ -447,14 +440,75 @@ private fun SafaScreen() {
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 try {
-                    callGemini(aiText, geminiKey)
+                    callWorkerTranslate(aiText, geminiKey)
                 } catch (e: Exception) {
-                    "خطا در ارتباط با Gemini: ${e.message}"
+                    "خطا در Gemini: ${e.message}"
                 }
             }
 
             translatedText = result
             aiLoading = false
+
+            if (!result.startsWith("خطا")) {
+                geminiConnected = true
+                status = "ترجمه با موفقیت انجام شد"
+            } else {
+                geminiConnected = false
+                status = result
+            }
+        }
+    }
+
+    fun playGeminiSpeech() {
+        if (geminiKey.isBlank()) {
+            status = "ابتدا کلید Gemini را ذخیره کنید"
+            return
+        }
+
+        if (translatedText.isBlank()) {
+            status = "ابتدا متن را ترجمه کنید"
+            return
+        }
+
+        aiLoading = true
+        status = "در حال تولید صدای فارسی با Gemini..."
+
+        scope.launch {
+            try {
+                val audioFile = withContext(Dispatchers.IO) {
+                    val bytes = callWorkerSpeech(
+                        translatedText,
+                        geminiKey
+                    )
+
+                    val file = File(
+                        context.cacheDir,
+                        "safa_gemini_voice.wav"
+                    )
+
+                    file.writeBytes(bytes)
+                    file
+                }
+
+                val item = MediaItem.fromUri(
+                    Uri.fromFile(audioFile)
+                )
+
+                exoPlayer.stop()
+                exoPlayer.clearMediaItems()
+                exoPlayer.setMediaItem(item)
+                exoPlayer.prepare()
+                exoPlayer.play()
+
+                aiLoading = false
+                geminiConnected = true
+                status = "صدای دوبله Gemini در حال پخش است"
+
+            } catch (e: Exception) {
+                aiLoading = false
+                geminiConnected = false
+                status = "خطای تولید صدا: ${e.message}"
+            }
         }
     }
 
@@ -482,7 +536,7 @@ private fun SafaScreen() {
         modifier = Modifier
             .fillMaxSize()
             .background(Night)
-            .padding(12.dp)
+            .padding(10.dp)
     ) {
 
         // سربرگ
@@ -490,7 +544,7 @@ private fun SafaScreen() {
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Panel, RoundedCornerShape(16.dp))
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f)) {
@@ -508,13 +562,12 @@ private fun SafaScreen() {
                 )
             }
 
-            // چراغ وضعیت واقعی Gemini
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Box(
                     modifier = Modifier
-                        .size(11.dp)
+                        .size(10.dp)
                         .background(
                             when {
                                 testingGemini -> Gold
@@ -556,20 +609,38 @@ private fun SafaScreen() {
             }
         }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
 
-        Text(
-            "کشورها و زبان‌ها",
-            color = Crystal,
-            fontWeight = FontWeight.Bold
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "کشورها و زبان‌ها",
+                color = Crystal,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
+            )
 
-        Spacer(Modifier.height(6.dp))
+            // بروزرسانی فهرست شبکه‌های کشور انتخاب‌شده
+            TextButton(
+                onClick = { refreshChannels() },
+                enabled = !loading
+            ) {
+                Icon(
+                    Icons.Default.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier.size(17.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+                Text("بروزرسانی", fontSize = 11.sp)
+            }
+        }
 
         LazyRow(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(76.dp),
+                .height(72.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             items(countries) { country ->
@@ -588,13 +659,10 @@ private fun SafaScreen() {
                         .clickable {
                             loadCountry(country)
                         }
-                        .padding(vertical = 7.dp, horizontal = 3.dp),
+                        .padding(vertical = 6.dp, horizontal = 3.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text(
-                        country.flag,
-                        fontSize = 23.sp
-                    )
+                    Text(country.flag, fontSize = 22.sp)
 
                     Text(
                         country.name,
@@ -605,7 +673,6 @@ private fun SafaScreen() {
                 }
             }
 
-            // بخش قفل‌دار در انتهای فهرست کشورها
             item {
                 Column(
                     modifier = Modifier
@@ -619,10 +686,10 @@ private fun SafaScreen() {
                             adultPassword = ""
                             showAdultPin = true
                         }
-                        .padding(vertical = 7.dp, horizontal = 3.dp),
+                        .padding(vertical = 6.dp, horizontal = 3.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text("🔒", fontSize = 23.sp)
+                    Text("🔒", fontSize = 22.sp)
                     Text(
                         "+۱۸",
                         color = Gold,
@@ -633,14 +700,13 @@ private fun SafaScreen() {
             }
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
 
-        // پخش‌کننده داخل صفحه
         if (!fullScreen) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(190.dp)
+                    .height(185.dp)
                     .background(Color.Black, RoundedCornerShape(12.dp))
             ) {
                 AndroidView(
@@ -672,18 +738,19 @@ private fun SafaScreen() {
             }
         }
 
-        Spacer(Modifier.height(5.dp))
+        Spacer(Modifier.height(4.dp))
 
         Text(
             selectedChannel?.name ?: "شبکه‌ای انتخاب نشده است",
             color = Crystal,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Bold,
+            fontSize = 13.sp
         )
 
         Text(
             status,
             color = Muted,
-            fontSize = 11.sp,
+            fontSize = 10.sp,
             maxLines = 2
         )
 
@@ -694,18 +761,18 @@ private fun SafaScreen() {
             )
         }
 
-        // کنترل صدای جمع‌وجور
+        // کنترل صدای کوچک‌تر
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(42.dp),
+                .height(32.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 Icons.Default.VolumeDown,
-                contentDescription = "کم کردن صدا",
+                contentDescription = "صدا",
                 tint = Crystal,
-                modifier = Modifier.size(19.dp)
+                modifier = Modifier.size(17.dp)
             )
 
             Slider(
@@ -716,34 +783,58 @@ private fun SafaScreen() {
                 },
                 modifier = Modifier
                     .weight(1f)
-                    .height(34.dp),
+                    .height(28.dp),
                 valueRange = 0f..1f
             )
 
             Text(
                 "${(playerVolume * 100).toInt()}٪",
                 color = Muted,
-                fontSize = 10.sp,
-                modifier = Modifier.width(34.dp)
+                fontSize = 9.sp,
+                modifier = Modifier.width(30.dp)
             )
         }
 
+        // جست‌وجوی جمع‌وجور کانال
         OutlinedTextField(
             value = search,
             onValueChange = { search = it },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp),
             singleLine = true,
-            label = { Text("جست‌وجوی شبکه") },
+            textStyle = MaterialTheme.typography.bodySmall,
+            label = {
+                Text("جست‌وجوی کانال", fontSize = 11.sp)
+            },
             leadingIcon = {
-                Icon(Icons.Default.Search, contentDescription = null)
+                Icon(
+                    Icons.Default.Search,
+                    contentDescription = null,
+                    modifier = Modifier.size(19.dp)
+                )
+            },
+            trailingIcon = {
+                if (search.isNotEmpty()) {
+                    IconButton(
+                        onClick = { search = "" }
+                    ) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "پاک کردن",
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                }
             }
         )
 
-        Spacer(Modifier.height(5.dp))
+        Spacer(Modifier.height(4.dp))
 
         Text(
             "شبکه‌ها: ${filteredChannels.size}",
-            color = Crystal
+            color = Crystal,
+            fontSize = 12.sp
         )
 
         LazyColumn(
@@ -761,7 +852,7 @@ private fun SafaScreen() {
                         .padding(vertical = 3.dp)
                         .background(Panel, RoundedCornerShape(10.dp))
                         .clickable { playChannel(channel) }
-                        .padding(12.dp),
+                        .padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
@@ -776,7 +867,8 @@ private fun SafaScreen() {
                         Text(
                             channel.name,
                             color = Color.White,
-                            fontWeight = FontWeight.Medium
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 13.sp
                         )
 
                         if (channel.group.isNotBlank()) {
@@ -798,7 +890,7 @@ private fun SafaScreen() {
         }
     }
 
-    // نمایش تمام‌صفحه بدون تغییر جهت گوشی
+    // تمام صفحه
     if (fullScreen) {
         Dialog(
             onDismissRequest = { fullScreen = false },
@@ -852,7 +944,7 @@ private fun SafaScreen() {
         }
     }
 
-    // تنظیمات Gemini و فهرست M3U
+    // تنظیمات
     if (showSettings) {
         AlertDialog(
             onDismissRequest = { showSettings = false },
@@ -868,7 +960,7 @@ private fun SafaScreen() {
                         .verticalScroll(rememberScrollState())
                 ) {
                     Text(
-                        "اتصال هوش مصنوعی Google Gemini",
+                        "اتصال Google Gemini از طریق سرور SAFA",
                         color = Color.White,
                         fontWeight = FontWeight.Bold
                     )
@@ -921,6 +1013,7 @@ private fun SafaScreen() {
                             )
                             Spacer(Modifier.width(8.dp))
                         }
+
                         Text("آزمایش اتصال Gemini")
                     }
 
@@ -928,7 +1021,7 @@ private fun SafaScreen() {
                         if (geminiConnected) {
                             "وضعیت: متصل"
                         } else {
-                            "وضعیت: هنوز اتصال تأیید نشده"
+                            "وضعیت: اتصال هنوز تأیید نشده"
                         },
                         color = if (geminiConnected) {
                             Color(0xFF35D07F)
@@ -980,7 +1073,7 @@ private fun SafaScreen() {
         )
     }
 
-    // هوش مصنوعی و ترجمه
+    // دستیار هوشمند
     if (showAI) {
         AlertDialog(
             onDismissRequest = { showAI = false },
@@ -1041,7 +1134,8 @@ private fun SafaScreen() {
                         Spacer(Modifier.width(6.dp))
 
                         Button(
-                            onClick = { translateWithGemini() }
+                            onClick = { translateWithGemini() },
+                            enabled = !aiLoading
                         ) {
                             Text("ترجمه با Gemini")
                         }
@@ -1069,34 +1163,15 @@ private fun SafaScreen() {
                         )
 
                         Button(
-                            onClick = {
-                                val languageResult =
-                                    tts.setLanguage(Locale("fa", "IR"))
-
-                                if (
-                                    languageResult ==
-                                    TextToSpeech.LANG_MISSING_DATA ||
-                                    languageResult ==
-                                    TextToSpeech.LANG_NOT_SUPPORTED
-                                ) {
-                                    status =
-                                        "صدای فارسی در موتور گفتار گوشی موجود نیست"
-                                } else {
-                                    tts.speak(
-                                        translatedText,
-                                        TextToSpeech.QUEUE_FLUSH,
-                                        null,
-                                        "safa_translation"
-                                    )
-                                }
-                            },
+                            onClick = { playGeminiSpeech() },
+                            enabled = !aiLoading,
                             modifier = Modifier.padding(top = 8.dp)
                         ) {
                             Icon(
                                 Icons.Default.VolumeUp,
                                 contentDescription = null
                             )
-                            Text(" پخش صوتی ترجمه")
+                            Text(" پخش صدای دوبله Gemini")
                         }
                     }
                 }
@@ -1159,7 +1234,7 @@ private fun SafaScreen() {
         )
     }
 
-    // بخش قفل‌شده با فهرست مجاز کاربر
+    // بخش قفل‌شده
     if (showAdultSection && adultUnlocked) {
         Dialog(
             onDismissRequest = { lockAdultSection() },
@@ -1271,9 +1346,7 @@ private fun SafaScreen() {
     }
 }
 
-// وضعیت آماده بودن موتور گفتار
-private var ttsLanguageReady = false
-
+// اعتبارسنجی آدرس
 private fun isValidHttpUrl(value: String): Boolean {
     return try {
         val url = URL(value.trim())
@@ -1284,21 +1357,21 @@ private fun isValidHttpUrl(value: String): Boolean {
     }
 }
 
-// دریافت شبکه‌های کشور یا زبان
+// دریافت شبکه از Worker
 private fun downloadChannels(
     code: String,
     isLanguage: Boolean
 ): List<TVChannel> {
-    val address = if (isLanguage) {
-        "https://iptv-org.github.io/iptv/languages/$code.m3u"
-    } else {
-        "https://iptv-org.github.io/iptv/countries/${code.lowercase()}.m3u"
-    }
+
+    val type = if (isLanguage) "languages" else "countries"
+
+    val address =
+        "$WORKER_URL/channels?type=$type&code=$code"
 
     return downloadM3u(address)
 }
 
-// دانلود و پردازش فهرست M3U
+// دانلود و پردازش M3U
 private fun downloadM3u(address: String): List<TVChannel> {
 
     require(isValidHttpUrl(address)) {
@@ -1315,7 +1388,7 @@ private fun downloadM3u(address: String): List<TVChannel> {
 
     connection.setRequestProperty(
         "User-Agent",
-        "SAFA-TV-Android/1.4"
+        "SAFA-TV-Android/2.0"
     )
 
     try {
@@ -1329,44 +1402,49 @@ private fun downloadM3u(address: String): List<TVChannel> {
         var channelName = ""
         var groupName = ""
 
-        connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
-            reader.forEachLine { rawLine ->
-                val line = rawLine.trim()
+        connection.inputStream
+            .bufferedReader(Charsets.UTF_8)
+            .use { reader ->
 
-                if (line.startsWith("#EXTINF", ignoreCase = true)) {
-                    val commaIndex = line.lastIndexOf(",")
+                reader.forEachLine { rawLine ->
+                    val line = rawLine.trim()
 
-                    channelName = if (commaIndex >= 0) {
-                        line.substring(commaIndex + 1).trim()
-                    } else {
-                        "شبکه ${result.size + 1}"
-                    }
+                    if (line.startsWith("#EXTINF", true)) {
+                        val commaIndex = line.lastIndexOf(",")
 
-                    groupName = Regex("""group-title="([^"]*)"""")
-                        .find(line)
-                        ?.groupValues
-                        ?.getOrNull(1)
-                        .orEmpty()
+                        channelName = if (commaIndex >= 0) {
+                            line.substring(commaIndex + 1).trim()
+                        } else {
+                            "شبکه ${result.size + 1}"
+                        }
 
-                } else if (
-                    line.startsWith("http://", true) ||
-                    line.startsWith("https://", true)
-                ) {
-                    result.add(
-                        TVChannel(
-                            name = channelName.ifBlank {
-                                "شبکه ${result.size + 1}"
-                            },
-                            url = line,
-                            group = groupName
+                        groupName = Regex(
+                            "group-title=\"([^\"]*)\""
                         )
-                    )
+                            .find(line)
+                            ?.groupValues
+                            ?.getOrNull(1)
+                            .orEmpty()
 
-                    channelName = ""
-                    groupName = ""
+                    } else if (
+                        line.startsWith("http://", true) ||
+                        line.startsWith("https://", true)
+                    ) {
+                        result.add(
+                            TVChannel(
+                                name = channelName.ifBlank {
+                                    "شبکه ${result.size + 1}"
+                                },
+                                url = line,
+                                group = groupName
+                            )
+                        )
+
+                        channelName = ""
+                        groupName = ""
+                    }
                 }
             }
-        }
 
         return result
 
@@ -1375,113 +1453,135 @@ private fun downloadM3u(address: String): List<TVChannel> {
     }
 }
 
-// ارتباط با Google Gemini
-private fun callGemini(
+// درخواست ترجمه به Worker
+private fun callWorkerTranslate(
     input: String,
     apiKey: String
 ): String {
 
-    val address =
-        "https://generativelanguage.googleapis.com/v1beta/models/" +
-            "gemini-2.5-flash:generateContent"
-
     val connection =
-        URL(address).openConnection() as HttpURLConnection
+        URL("$WORKER_URL/translate")
+            .openConnection() as HttpURLConnection
 
     connection.requestMethod = "POST"
     connection.connectTimeout = 20000
-    connection.readTimeout = 60000
+    connection.readTimeout = 90000
     connection.doOutput = true
 
     connection.setRequestProperty(
         "Content-Type",
         "application/json; charset=UTF-8"
     )
-    connection.setRequestProperty(
-        "x-goog-api-key",
-        apiKey
-    )
 
-    val prompt = """
-        متن زیر را به فارسی روان ترجمه کن.
-        اگر متن فارسی است، آن را روان و قابل فهم بازنویسی کن.
-        فقط نتیجه را برگردان:
-
-        $input
-    """.trimIndent()
-
-    val requestBody = JSONObject()
-        .put(
-            "contents",
-            JSONArray().put(
-                JSONObject().put(
-                    "parts",
-                    JSONArray().put(
-                        JSONObject().put("text", prompt)
-                    )
-                )
-            )
-        )
+    val body = JSONObject()
+        .put("text", input)
+        .put("api_key", apiKey)
         .toString()
 
     try {
-        connection.outputStream.use { output ->
-            output.write(requestBody.toByteArray(Charsets.UTF_8))
+        connection.outputStream.use {
+            it.write(body.toByteArray(Charsets.UTF_8))
         }
 
         val responseCode = connection.responseCode
 
-        val responseStream = if (responseCode in 200..299) {
+        val stream = if (responseCode in 200..299) {
             connection.inputStream
         } else {
             connection.errorStream
         }
 
-        val responseText = responseStream
+        val responseText = stream
             ?.bufferedReader(Charsets.UTF_8)
             ?.use { it.readText() }
             .orEmpty()
 
-        if (responseCode !in 200..299) {
-            val message = try {
-                JSONObject(responseText)
-                    .optJSONObject("error")
-                    ?.optString("message")
-            } catch (e: Exception) {
-                null
-            }
+        val json = JSONObject(responseText)
 
+        if (responseCode !in 200..299) {
             throw Exception(
-                message?.takeIf { it.isNotBlank() }
-                    ?: "Gemini HTTP $responseCode"
+                json.optString(
+                    "message",
+                    "Worker HTTP $responseCode"
+                )
             )
         }
 
-        val json = JSONObject(responseText)
+        if (json.optString("status") != "success") {
+            throw Exception(
+                json.optString("message", "ترجمه ناموفق بود")
+            )
+        }
 
-        val parts = json
-            .optJSONArray("candidates")
-            ?.optJSONObject(0)
-            ?.optJSONObject("content")
-            ?.optJSONArray("parts")
-            ?: return "پاسخی از Gemini دریافت نشد"
+        return json.optString("translated_text")
+            .ifBlank {
+                throw Exception("پاسخ ترجمه خالی است")
+            }
 
-        val output = StringBuilder()
+    } finally {
+        connection.disconnect()
+    }
+}
 
-        for (i in 0 until parts.length()) {
-            val text = parts
-                .optJSONObject(i)
-                ?.optString("text")
+// دریافت صدای تولیدشده از Gemini Worker
+private fun callWorkerSpeech(
+    input: String,
+    apiKey: String
+): ByteArray {
+
+    val connection =
+        URL("$WORKER_URL/speech")
+            .openConnection() as HttpURLConnection
+
+    connection.requestMethod = "POST"
+    connection.connectTimeout = 20000
+    connection.readTimeout = 120000
+    connection.doOutput = true
+
+    connection.setRequestProperty(
+        "Content-Type",
+        "application/json; charset=UTF-8"
+    )
+
+    val body = JSONObject()
+        .put("text", input)
+        .put("api_key", apiKey)
+        .toString()
+
+    try {
+        connection.outputStream.use {
+            it.write(body.toByteArray(Charsets.UTF_8))
+        }
+
+        val responseCode = connection.responseCode
+
+        if (responseCode !in 200..299) {
+            val errorText = connection.errorStream
+                ?.bufferedReader(Charsets.UTF_8)
+                ?.use { it.readText() }
                 .orEmpty()
 
-            if (text.isNotBlank()) {
-                output.append(text)
+            val message = try {
+                JSONObject(errorText).optString(
+                    "message",
+                    "Speech HTTP $responseCode"
+                )
+            } catch (e: Exception) {
+                "Speech HTTP $responseCode"
             }
+
+            throw Exception(message)
         }
 
-        return output.toString().ifBlank {
-            "پاسخی از Gemini دریافت نشد"
+        val bytes = connection.inputStream.use {
+            it.readBytes()
         }
+
+        if (bytes.isEmpty()) {
+            throw Exception("فایل صوتی خالی دریافت شد")
+        }
+
+        return bytes
 
     } finally {
         connection.disconnect()
