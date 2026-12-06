@@ -4,17 +4,14 @@ const CORS = {
   "Access-Control-Allow-Headers": "Content-Type, Authorization"
 };
 
-function response(data, status = 200, type = "application/json") {
-  return new Response(
-    type === "application/json" ? JSON.stringify(data) : data,
-    {
-      status,
-      headers: {
-        ...CORS,
-        "Content-Type": type
-      }
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      ...CORS,
+      "Content-Type": "application/json; charset=utf-8"
     }
-  );
+  });
 }
 
 export default {
@@ -26,28 +23,27 @@ export default {
       return new Response(null, { headers: CORS });
     }
 
+    // وضعیت سرویس
     if (path === "/" || path === "/health") {
-      return response({
+      return json({
         service: "SAFA TV Global AI",
         status: "online",
         version: "1.2.0"
       });
     }
 
-    if (path === "/channels") {
+    // دریافت فهرست شبکه‌ها
+    if (path === "/channels" && request.method === "GET") {
       try {
         const type = url.searchParams.get("type") || "countries";
-        const code = (url.searchParams.get("code") || "ir")
-          .toLowerCase();
+        const code = (url.searchParams.get("code") || "ir").toLowerCase();
 
-        if (!/^[a-z]{2,3}$/.test(code)) {
-          return response({ error: "Invalid country or language code" }, 400);
+        if (!["countries", "languages"].includes(type)) {
+          return json({ error: "Invalid playlist type" }, 400);
         }
 
-        const allowed = ["countries", "languages"];
-
-        if (!allowed.includes(type)) {
-          return response({ error: "Invalid playlist type" }, 400);
+        if (!/^[a-z]{2,3}$/.test(code)) {
+          return json({ error: "Invalid country or language code" }, 400);
         }
 
         const playlist =
@@ -56,7 +52,7 @@ export default {
         const result = await fetch(playlist);
 
         if (!result.ok) {
-          return response({
+          return json({
             error: "Playlist unavailable",
             code
           }, 404);
@@ -64,26 +60,32 @@ export default {
 
         const content = await result.text();
 
-        return response(content, 200, "application/vnd.apple.mpegurl");
+        return new Response(content, {
+          status: 200,
+          headers: {
+            ...CORS,
+            "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8"
+          }
+        });
 
       } catch (error) {
-        return response({ error: error.message }, 500);
+        return json({ error: error.message }, 500);
       }
     }
 
+    // ترجمه هوش مصنوعی با Gemini
     if (path === "/translate" && request.method === "POST") {
       try {
         const data = await request.json();
-
         const text = String(data.text || "").trim();
         const apiKey = data.api_key || env.GEMINI_API_KEY;
 
         if (!text) {
-          return response({ error: "Text is required" }, 400);
+          return json({ error: "Text is required" }, 400);
         }
 
         if (!apiKey) {
-          return response({ error: "Gemini API key is required" }, 401);
+          return json({ error: "Gemini API key is required" }, 401);
         }
 
         const result = await fetch(
@@ -98,8 +100,8 @@ export default {
               contents: [{
                 parts: [{
                   text:
-                    "متن زیر را دقیق، روان و طبیعی به فارسی ترجمه کن. " +
-                    "فقط ترجمه را برگردان:\n\n" + text
+                    "متن زیر را دقیق، روان و طبیعی به فارسی ترجمه کن. فقط ترجمه را برگردان:\n\n" +
+                    text
                 }]
               }],
               generationConfig: {
@@ -112,7 +114,7 @@ export default {
         const resultData = await result.json();
 
         if (!result.ok) {
-          return response({
+          return json({
             error: "Gemini request failed",
             details: resultData
           }, 502);
@@ -123,31 +125,32 @@ export default {
             ?.map(p => p.text || "")
             .join("") || "";
 
-        return response({
+        return json({
           success: true,
           provider: "gemini",
           translated_text: translated
         });
 
       } catch (error) {
-        return response({ error: error.message }, 500);
+        return json({ error: error.message }, 500);
       }
     }
 
+    // تولید صدای دوبله
     if (path === "/speech" && request.method === "POST") {
       try {
         const data = await request.json();
         const text = String(data.text || "").trim();
 
         if (!text) {
-          return response({ error: "Text is required" }, 400);
+          return json({ error: "Text is required" }, 400);
         }
 
         const apiKey = data.api_key || env.OPENAI_API_KEY;
 
         if (!apiKey) {
-          return response({
-            error: "OpenAI API key required for speech"
+          return json({
+            error: "OPENAI_API_KEY is required for speech"
           }, 401);
         }
 
@@ -169,7 +172,7 @@ export default {
         );
 
         if (!result.ok) {
-          return response({
+          return json({
             error: "Speech generation failed",
             details: await result.text()
           }, 502);
@@ -185,16 +188,17 @@ export default {
         });
 
       } catch (error) {
-        return response({ error: error.message }, 500);
+        return json({ error: error.message }, 500);
       }
     }
 
+    // تبدیل گفتار به متن
     if (path === "/transcribe" && request.method === "POST") {
       try {
         const apiKey = env.OPENAI_API_KEY;
 
         if (!apiKey) {
-          return response({
+          return json({
             error: "OPENAI_API_KEY is not configured"
           }, 401);
         }
@@ -203,7 +207,7 @@ export default {
         const audio = incoming.get("file");
 
         if (!audio) {
-          return response({ error: "Audio file is required" }, 400);
+          return json({ error: "Audio file is required" }, 400);
         }
 
         const form = new FormData();
@@ -225,22 +229,22 @@ export default {
         const resultData = await result.json();
 
         if (!result.ok) {
-          return response({
+          return json({
             error: "Transcription failed",
             details: resultData
           }, 502);
         }
 
-        return response({
+        return json({
           success: true,
           text: resultData.text || ""
         });
 
       } catch (error) {
-        return response({ error: error.message }, 500);
+        return json({ error: error.message }, 500);
       }
     }
 
-    return response({ error: "Not found" }, 404);
+    return json({ error: "Not found" }, 404);
   }
 };
