@@ -1,5 +1,4 @@
-فایل اول: AndroidManifest.xml
-
+<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
@@ -9,45 +8,31 @@
         android:name="android.software.leanback"
         android:required="false" />
 
+    <uses-feature
+        android:name="android.hardware.touchscreen"
+        android:required="false" />
+
     <application
         android:allowBackup="false"
         android:label="SAFA TV"
         android:theme="@android:style/Theme.Material.NoActionBar"
-        android:supportsRtl="true"
-        android:usesCleartextTraffic="false">
+        android:supportsRtl="true">
 
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:screenOrientation="unspecified"
-            android:configChanges="orientation|screenSize">
+            android:screenOrientation="sensorLandscape">
 
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
 
         </activity>
-
     </application>
 </manifest>
-
-فایل دوم: MainActivity.kt
-
-دو خط زیر را به قسمت importهای بالای فایل اضافه کن:
-
-import android.content.pm.ActivityInfo
-import android.content.pm.PackageManager
-
-سپس داخل تابع "onCreate"، بلافاصله بعد از "super.onCreate(savedInstanceState)" این کد را قرار بده:
-
-val isAndroidTV = packageManager.hasSystemFeature(
-    PackageManager.FEATURE_LEANBACK
-)
-
-requestedOrientation = if (isAndroidTV) {
-    ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-} else {
-    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-}
