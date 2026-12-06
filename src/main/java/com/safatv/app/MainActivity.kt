@@ -774,3 +774,15 @@ private fun ChannelRow(
                         channel.group,
                         color = Muted,
                         fontSize = 11.sp
+                                        )
+            }
+        }
+
+        Text(
+            "▶ پخش",
+            color = Gold,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+}
