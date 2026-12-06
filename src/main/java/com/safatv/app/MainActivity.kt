@@ -59,6 +59,20 @@ data class TVChannel(
 
 data class Country(val name: String, val code: String)
 
+// فهرست اولیه شبکه‌های بزرگسال؛ لینک پخش رسمی باید جداگانه تهیه شود.
+private val adultCatalog = listOf(
+    TVChannel("XXL", "", "فرانسه · +۱۸", adult = true),
+    TVChannel("Redlight HD", "", "اروپا · +۱۸", adult = true),
+    TVChannel("Русская Ночь (شب روسی)", "", "روسیه · +۱۸", adult = true),
+    TVChannel("Dorcel TV", "", "فرانسه · +۱۸", adult = true),
+    TVChannel("Brazzers TV Europe", "", "اروپا · +۱۸", adult = true),
+    TVChannel("Hustler HD", "", "اروپا · +۱۸", adult = true),
+    TVChannel("Blue Hustler", "", "اروپا · +۱۸", adult = true),
+    TVChannel("Private TV", "", "اروپا · +۱۸", adult = true),
+    TVChannel("Playboy TV Europe", "", "اروپا · +۱۸", adult = true),
+    TVChannel("Vivid TV Europe", "", "اروپا · +۱۸", adult = true)
+)
+
 private val countries = listOf(
     Country("شبکه‌های فارسی", "fas"),
     Country("ایران", "ir"),
@@ -283,7 +297,7 @@ private fun SafaScreen() {
 
     val normalChannels = channels.filter { !it.adult }
     val adultChannels = channels.filter { it.adult }
-    val visibleChannels = (if (showAdult) adultChannels else normalChannels)
+    val visibleChannels = (if (showAdult) (adultCatalog + adultChannels).distinctBy { it.name } else normalChannels)
         .filter { it.name.contains(search, ignoreCase = true) }
 
     Box(
@@ -399,7 +413,10 @@ private fun SafaScreen() {
                 ) {
                     items(visibleChannels) { channel ->
                         Card(
-                            modifier = Modifier.fillMaxWidth().clickable { play(channel) },
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                if (channel.url.isNotBlank()) play(channel)
+                                else status = "برای پخش ${channel.name} باید اشتراک یا لینک رسمی و مجاز تهیه شود."
+                            },
                             colors = CardDefaults.cardColors(containerColor = Panel),
                             shape = RoundedCornerShape(12.dp)
                         ) {
@@ -411,14 +428,18 @@ private fun SafaScreen() {
                                     Text(channel.name, color = Gold, fontWeight = FontWeight.Bold)
                                     if (channel.group.isNotBlank()) Text(channel.group, color = Crystal, style = MaterialTheme.typography.labelSmall)
                                 }
-                                Text("▶ پخش", color = Blue, fontWeight = FontWeight.Bold)
+                                Text(
+                                    if (channel.url.isNotBlank()) "▶ پخش" else "نیازمند لینک رسمی",
+                                    color = if (channel.url.isNotBlank()) Blue else Crystal,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
                     }
                     if (visibleChannels.isEmpty()) {
                         item {
                             Text(
-                                if (showAdult) "هنوز فهرست +۱۸ اضافه نشده است." else "برای دریافت شبکه‌ها یک کشور را انتخاب کنید یا فهرست M3U اضافه کنید.",
+                                if (showAdult) "فهرست شبکه‌های +۱۸ خالی است." else "برای دریافت شبکه‌ها یک کشور را انتخاب کنید یا فهرست M3U اضافه کنید.",
                                 color = Crystal,
                                 modifier = Modifier.padding(16.dp)
                             )
