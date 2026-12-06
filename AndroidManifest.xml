@@ -1,3 +1,5 @@
+فایل اول: AndroidManifest.xml
+
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
@@ -29,5 +31,23 @@
         </activity>
 
     </application>
-
 </manifest>
+
+فایل دوم: MainActivity.kt
+
+دو خط زیر را به قسمت importهای بالای فایل اضافه کن:
+
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+
+سپس داخل تابع "onCreate"، بلافاصله بعد از "super.onCreate(savedInstanceState)" این کد را قرار بده:
+
+val isAndroidTV = packageManager.hasSystemFeature(
+    PackageManager.FEATURE_LEANBACK
+)
+
+requestedOrientation = if (isAndroidTV) {
+    ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+} else {
+    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+}
