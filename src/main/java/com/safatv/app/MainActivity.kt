@@ -1,5 +1,6 @@
 package com.safatv.app
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -24,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -179,6 +181,7 @@ private fun SafaScreen() {
     var channelVolume by remember { mutableFloatStateOf(1f) }
     var dubVolume by remember { mutableFloatStateOf(1f) }
     var reduceOriginalDuringDub by remember { mutableStateOf(true) }
+    var fullscreen by remember { mutableStateOf(false) }
 
     var ttsLanguageReady by remember { mutableStateOf(false) }
     val player = remember { ExoPlayer.Builder(context).build() }
@@ -226,7 +229,23 @@ private fun SafaScreen() {
         }
     }
 
+    fun setFullscreen(enabled: Boolean) {
+        fullscreen = enabled
+        val activity = context as? Activity
+        activity?.requestedOrientation = if (enabled) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        activity?.window?.decorView?.systemUiVisibility = if (enabled) (
+            android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or
+                android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            ) else 0
+    }
+
     fun closePlayer() {
+        setFullscreen(false)
         player.pause()
         player.stop()
         selectedChannel = null
@@ -372,6 +391,7 @@ private fun SafaScreen() {
                 aiOutput = withContext(Dispatchers.IO) {
                     callGemini(aiKey, "متن زیر را دقیق و روان به فارسی ترجمه کن. فقط ترجمه را برگردان:\n$aiInput")
                 }
+                geminiConnected = true
                 status = "ترجمه با Gemini انجام شد"
             } catch (e: Exception) {
                 geminiConnected = false
@@ -514,15 +534,16 @@ private fun SafaScreen() {
             OutlinedTextField(
                 value = search,
                 onValueChange = { search = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("جست‌وجوی شبکه") },
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                label = { Text("جست‌وجوی شبکه", style = MaterialTheme.typography.labelSmall) },
+                textStyle = MaterialTheme.typography.bodySmall,
                 singleLine = true
             )
             Spacer(Modifier.height(8.dp))
             Text(status, color = Crystal, style = MaterialTheme.typography.bodySmall)
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
 
-            if (selectedChannel != null) {
+            if (selectedChannel != null && !fullscreen) {
                 val current = selectedChannel!!
                 val exoPlayer = player
                 Spacer(Modifier.height(8.dp))
@@ -538,7 +559,10 @@ private fun SafaScreen() {
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(current.name, color = Gold, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                            TextButton(onClick = { closePlayer() }) { Text("بستن") }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(onClick = { setFullscreen(true) }) { Text("⛶ تمام‌صفحه") }
+                                TextButton(onClick = { closePlayer() }) { Text("بستن") }
+                            }
                         }
                         AndroidView(
                             factory = { viewContext ->
@@ -552,16 +576,20 @@ private fun SafaScreen() {
                         )
                         Text(playerStatus, color = Crystal, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
                         Text("صدای شبکه: ${(channelVolume * 100).toInt()}٪", color = Gold, modifier = Modifier.padding(horizontal = 10.dp))
-                        Slider(value = channelVolume, onValueChange = { channelVolume = it; player.volume = it }, valueRange = 0f..1f, modifier = Modifier.padding(horizontal = 10.dp))
+                        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+                            Slider(value = channelVolume, onValueChange = { channelVolume = it; player.volume = it }, valueRange = 0f..1f, modifier = Modifier.fillMaxWidth().height(22.dp).padding(horizontal = 12.dp).graphicsLayer { scaleY = 0.62f })
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(checked = reduceOriginalDuringDub, onCheckedChange = { reduceOriginalDuringDub = it })
                             Text("کم‌کردن صدای شبکه هنگام دوبله", color = Crystal)
                         }
                         Text("صدای دوبله: ${(dubVolume * 100).toInt()}٪", color = Gold, modifier = Modifier.padding(horizontal = 10.dp))
-                        Slider(value = dubVolume, onValueChange = { dubVolume = it; voicePlayer.volume = it }, valueRange = 0f..1f, modifier = Modifier.padding(horizontal = 10.dp))
+                        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+                            Slider(value = dubVolume, onValueChange = { dubVolume = it; voicePlayer.volume = it }, valueRange = 0f..1f, modifier = Modifier.fillMaxWidth().height(22.dp).padding(horizontal = 12.dp).graphicsLayer { scaleY = 0.62f })
+                        }
                     }
                 }
-            } else {
+            } else if (selectedChannel == null) {
                 Text(if (showAdult) "شبکه‌های +۱۸" else "فهرست شبکه‌ها", color = Gold, fontWeight = FontWeight.Bold)
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth().weight(1f),
@@ -600,6 +628,33 @@ private fun SafaScreen() {
                                 modifier = Modifier.padding(16.dp)
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        if (selectedChannel != null && fullscreen) {
+            val activePlayer = player
+            Box(Modifier.fillMaxSize().background(Color.Black)) {
+                AndroidView(
+                    factory = { viewContext ->
+                        PlayerView(viewContext).apply {
+                            this.player = activePlayer
+                            useController = true
+                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+                Row(
+                    Modifier.align(Alignment.TopEnd).padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TextButton(onClick = { setFullscreen(false) }) {
+                        Text("⛶ خروج از تمام‌صفحه", color = Color.White)
+                    }
+                    TextButton(onClick = { closePlayer() }) {
+                        Text("بستن", color = Color.White)
                     }
                 }
             }
@@ -732,8 +787,9 @@ private suspend fun downloadM3u(address: String): List<TVChannel> = withContext(
 }
 
 private suspend fun callGemini(apiKey: String, prompt: String): String = withContext(Dispatchers.IO) {
+    val safeKey = java.net.URLEncoder.encode(apiKey.trim(), "UTF-8")
     val endpoint = URL(
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=$apiKey"
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=$safeKey"
     )
     val connection = (endpoint.openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"
@@ -762,14 +818,19 @@ private suspend fun callGemini(apiKey: String, prompt: String): String = withCon
             throw IllegalStateException(message ?: "HTTP ${connection.responseCode}")
         }
         val root = JSONObject(response)
-        root.optJSONArray("candidates")
+        val parts = root.optJSONArray("candidates")
             ?.optJSONObject(0)
             ?.optJSONObject("content")
             ?.optJSONArray("parts")
-            ?.optJSONObject(0)
-            ?.optString("text")
-            ?.takeIf { it.isNotBlank() }
-            ?: "پاسخی از Gemini دریافت نشد"
+            ?: throw IllegalStateException("Gemini پاسخ متنی برنگرداند: $response")
+        val text = buildString {
+            for (i in 0 until parts.length()) {
+                val partText = parts.optJSONObject(i)?.optString("text").orEmpty()
+                if (partText.isNotBlank()) append(partText)
+            }
+        }.trim()
+        if (text.isBlank()) throw IllegalStateException("پاسخ Gemini خالی است")
+        text
     } finally {
         connection.disconnect()
     }
