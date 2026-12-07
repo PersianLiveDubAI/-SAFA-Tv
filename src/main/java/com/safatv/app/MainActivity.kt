@@ -492,7 +492,7 @@ private fun SafaScreen() {
         }
     }
 
-    // دوبله خودکار: هر چند ثانیه از PCM واقعی خروجی شبکه نمونه می‌گیرد و به Worker می‌فرستد.
+    // دوبله خودکار: قطعه‌های ۱۲ ثانیه‌ای برای کاهش تعداد درخواست‌های Gemini ارسال می‌شوند.
     // پردازش شبکه در IO انجام می‌شود تا پخش و رابط کاربری متوقف نشوند.
     LaunchedEffect(selectedChannel?.url, liveDubEnabled, aiKey, dubVoice) {
         val activeChannel = selectedChannel
@@ -504,8 +504,8 @@ private fun SafaScreen() {
                 audioCapture.clear()
                 try {
                     while (isActive && selectedChannel?.url == activeChannel.url) {
-                        delay(900)
-                        val wavChunk = audioCapture.takeWavIfReady(4) ?: continue
+                        delay(1200)
+                        val wavChunk = audioCapture.takeWavIfReady(12) ?: continue
                         try {
                         status = "در حال ترجمه و دوبله فارسی: ${activeChannel.name}"
                         val result = withContext(Dispatchers.IO) {
