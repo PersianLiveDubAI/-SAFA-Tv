@@ -81,7 +81,7 @@ function getRetrySeconds(result, message) {
   return match ? Math.ceil(Number(match[1])) : 10;
 }
 
-// اتصال به Gemini با مدیریت صحیح محدودیت سهمیه
+// اتصال به Gemini با مدیریت محدودیت سهمیه
 async function callGemini(model, payload, key) {
   if (!key) {
     throw new GeminiRequestError(
@@ -127,7 +127,7 @@ async function callGemini(model, payload, key) {
         result?.error?.message ||
         `Gemini HTTP ${response.status}`;
 
-      // خطای سهمیه: بدون ارسال مجدد درخواست
+      // خطای سهمیه؛ بدون ارسال مجدد درخواست
       if (response.status === 429) {
         throw new GeminiRequestError(
           "سهمیه درخواست Gemini تکمیل شده است. " + message,
@@ -451,7 +451,6 @@ async function getChannels(url) {
 // مسیر اصلی Worker
 export default {
   async fetch(request, env) {
-
     if (request.method === "OPTIONS") {
       return new Response(null, {
         status: 204,
@@ -465,10 +464,8 @@ export default {
       url.pathname.replace(/\/+$/, "") || "/";
 
     try {
-
       // درخواست‌های GET
       if (request.method === "GET") {
-
         if (path === "/" || path === "/health") {
           return json({
             name: "SAFA TV Backend",
@@ -511,11 +508,11 @@ export default {
         }, 405);
       }
 
-      const body = await readBody(request);
-      const key = get
+      // دریافت اطلاعات درخواست
       const body = await readBody(request);
       const key = getKey(body);
 
+      // تولید متن
       if (path === "/generate") {
         return json({
           success: true,
@@ -525,6 +522,7 @@ export default {
         });
       }
 
+      // ترجمه متن
       if (path === "/translate") {
         return json({
           success: true,
@@ -534,6 +532,7 @@ export default {
         });
       }
 
+      // تولید صدا
       if (path === "/speech") {
         return json({
           success: true,
@@ -547,6 +546,7 @@ export default {
         });
       }
 
+      // تبدیل صدا به متن
       if (path === "/transcribe") {
         return json({
           success: true,
@@ -559,6 +559,7 @@ export default {
         });
       }
 
+      // ترجمه صدا و تولید دوبله فارسی
       if (path === "/dub") {
         const translated = await translateAudio(
           body.audio_base64,
