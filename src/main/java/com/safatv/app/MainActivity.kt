@@ -48,6 +48,8 @@ import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -161,15 +163,23 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         requestedOrientation =
-            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
 
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
-                    primary = Blue,
-                    secondary = Crystal,
-                    background = Navy,
-                    surface = Panel
+                    primary = Color(0xFF8A35FF),
+                    secondary = Color(0xFF20D9FF),
+                    background = Color(0xFF050719),
+                    surface = Color(0xFF0B1028),
+                    surfaceVariant = Color(0xFF151632)
+                ),
+                shapes = Shapes(
+                    extraSmall = RoundedCornerShape(8.dp),
+                    small = RoundedCornerShape(12.dp),
+                    medium = RoundedCornerShape(18.dp),
+                    large = RoundedCornerShape(24.dp),
+                    extraLarge = RoundedCornerShape(28.dp)
                 )
             ) {
                 SafaScreen()
@@ -183,6 +193,18 @@ class MainActivity : ComponentActivity() {
 private fun SafaScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val secureAiPrefs = remember {
+        val masterKey = MasterKey.Builder(context)
+            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+            .build()
+        EncryptedSharedPreferences.create(
+            context,
+            "safa_ai_secure_settings",
+            masterKey,
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+        )
+    }
 
     var channels by remember {
         mutableStateOf<List<TVChannel>>(emptyList())
@@ -212,6 +234,13 @@ private fun SafaScreen() {
 
     var playlistUrl by remember { mutableStateOf("") }
     var aiInput by remember { mutableStateOf("") }
+    var aiApiKey by remember {
+        mutableStateOf(
+            secureAiPrefs.getString("gemini_api_key", "").orEmpty()
+        )
+    }
+    var aiKeySaved by remember { mutableStateOf(false) }
+
     var aiOutput by remember { mutableStateOf("") }
     var aiBusy by remember { mutableStateOf(false) }
 
@@ -487,12 +516,17 @@ private fun SafaScreen() {
     }
 
     fun checkGemini() {
+        if (aiApiKey.isBlank()) {
+            geminiConnected = false
+            status = "ابتدا کلید Gemini API را وارد و ذخیره کنید"
+            return
+        }
         aiBusy = true
 
         scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    callWorkerGenerate("فقط بنویس: متصل")
+                    callGeminiDirect(aiApiKey, "فقط بنویس: متصل")
                 }
 
                 geminiConnected = result.isNotBlank()
@@ -602,6 +636,10 @@ private fun SafaScreen() {
 
     fun askGemini() {
         if (aiInput.isBlank()) return
+        if (aiApiKey.isBlank()) {
+            aiOutput = "ابتدا کلید Gemini API را وارد و ذخیره کنید."
+            return
+        }
 
         aiBusy = true
         aiOutput = ""
@@ -609,7 +647,7 @@ private fun SafaScreen() {
         scope.launch {
             val answer = withContext(Dispatchers.IO) {
                 try {
-                    callWorkerGenerate(aiInput)
+                    callGeminiDirect(aiApiKey, aiInput)
                 } catch (e: Exception) {
                     "خطا در ارتباط با Gemini: " +
                         (e.message ?: "نامشخص")
@@ -626,13 +664,20 @@ private fun SafaScreen() {
             status = "ابتدا متن را وارد کنید"
             return
         }
+        if (aiApiKey.isBlank()) {
+            aiOutput = "ابتدا کلید Gemini API را وارد و ذخیره کنید."
+            return
+        }
 
         aiBusy = true
 
         scope.launch {
             try {
                 aiOutput = withContext(Dispatchers.IO) {
-                    callWorkerTranslate(aiInput)
+                    callGeminiDirect(
+                        aiApiKey,
+                        "متن زیر را به فارسی روان ترجمه کن. فقط ترجمه را برگردان:\\n\\n$aiInput"
+                    )
                 }
 
                 geminiConnected = true
@@ -874,589 +919,407 @@ private fun SafaScreen() {
         Column(
             Modifier
                 .fillMaxSize()
-                .padding(12.dp)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color(0xFF08051F),
+                            Color(0xFF10102F),
+                            Color(0xFF030817)
+                        )
+                    )
+                )
+                .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
+            // Top navigation bar — logo and neon category buttons.
             Row(
                 Modifier
                     .fillMaxWidth()
+                    .height(58.dp)
                     .background(
-                        GlassBrush(),
+                        Brush.horizontalGradient(
+                            listOf(Color(0xFF100B31), Color(0xFF07152D))
+                        ),
                         RoundedCornerShape(18.dp)
                     )
-                    .padding(14.dp),
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column {
+                Column(Modifier.width(190.dp)) {
                     Text(
-                        "SAFA TV",
-                        color = Crystal,
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Black
+                        "▶ SAFA TV",
+                        color = Color.White,
+                        fontWeight = FontWeight.Black,
+                        style = MaterialTheme.typography.headlineSmall
                     )
-
                     Text(
                         "GLOBAL TELEVISION",
-                        color = Gold,
+                        color = Color(0xFFFFD978),
                         style = MaterialTheme.typography.labelSmall
                     )
                 }
-
-                Row(
-                    horizontalArrangement =
-                        Arrangement.spacedBy(8.dp)
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.End
+                val topItems = listOf(
+                    "⌂ خانه" to { showAdult = false },
+                    "🇮🇷 ایران" to { loadCountry(countries.first { it.code == "ir" }) },
+                    "🌐 فارسی" to { loadCountry(countries.first { it.code == "fas" }) },
+                    "🇦🇫 افغانستان" to { loadCountry(countries.first { it.code == "af" }) },
+                    "🏆 ورزشی" to { search = "sport" },
+                    "🎬 فیلم و سریال" to { showTelegram = true },
+                    "📚 مستند" to { search = "documentary" }
+                )
+                topItems.forEachIndexed { index, item ->
+                    OutlinedButton(
+                        onClick = item.second,
+                        modifier = Modifier.weight(if (index == 0) 0.9f else 1f).height(42.dp),
+                        shape = RoundedCornerShape(13.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = if (index == 0) Color.White else Crystal
+                        ),
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            if (index == 0) Color(0xFF9B42FF) else Color(0xFF29345D)
+                        ),
+                        contentPadding = PaddingValues(horizontal = 5.dp, vertical = 2.dp)
                     ) {
-                        Button(
-                            onClick = {
-                                showAi = true
+                        Text(item.first, maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(9.dp))
+
+            // Main landscape area: wide player on the left, searchable channels on the right.
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Card(
+                    modifier = Modifier
+                        .weight(3.15f)
+                        .fillMaxHeight(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.Black),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
+                ) {
+                    Box(Modifier.fillMaxSize()) {
+                        if (selectedChannel != null) {
+                            AndroidView(
+                                factory = { viewContext ->
+                                    PlayerView(viewContext).apply {
+                                        this.player = player
+                                        useController = true
+                                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                    }
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(
+                                                Color(0xFF31105C),
+                                                Color(0xFF111D48),
+                                                Color(0xFF071326)
+                                            )
+                                        )
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("SAFA TV", color = Color.White, fontWeight = FontWeight.Black,
+                                        style = MaterialTheme.typography.displaySmall)
+                                    Text("GLOBAL TELEVISION", color = Gold,
+                                        style = MaterialTheme.typography.titleSmall)
+                                    Spacer(Modifier.height(12.dp))
+                                    Text("یک شبکه را از فهرست کنار صفحه انتخاب کنید",
+                                        color = Crystal, style = MaterialTheme.typography.bodyMedium)
+                                }
                             }
-                        ) {
-                            Text("هوش مصنوعی")
                         }
 
                         Row(
-                            verticalAlignment =
-                                Alignment.CenterVertically
+                            Modifier
+                                .align(Alignment.TopStart)
+                                .padding(12.dp)
+                                .background(Color(0xFFE51C35), RoundedCornerShape(9.dp))
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(
+                            Text("● LIVE", color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+
+                        if (selectedChannel != null) {
+                            Row(
                                 Modifier
-                                    .size(9.dp)
-                                    .background(
-                                        if (geminiConnected == true) {
-                                            Color(0xFF35D07F)
-                                        } else if (geminiConnected == false) {
-                                            Color(0xFFFF5252)
-                                        } else {
-                                            Gold
-                                        },
-                                        RoundedCornerShape(50)
-                                    )
-                            )
-
-                            Spacer(Modifier.width(5.dp))
-
-                            Text(
-                                if (geminiConnected == true) {
-                                    "Gemini متصل"
-                                } else if (geminiConnected == false) {
-                                    "Gemini قطع"
-                                } else {
-                                    "Gemini بررسی‌نشده"
-                                },
-                                color = Crystal,
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                        }
-                    }
-
-                    OutlinedButton(
-                        onClick = { showPlaylist = true }
-                    ) { Text("افزودن لیست") }
-
-                    OutlinedButton(
-                        onClick = { showTelegram = true }
-                    ) { Text("فیلم و سریال تلگرام") }
-                }
-            }
-
-            Spacer(Modifier.height(10.dp))
-
-            Row(
-                horizontalArrangement =
-                    Arrangement.spacedBy(8.dp)
-            ) {
-                FilterChip(
-                    selected = !showAdult,
-                    onClick = {
-                        showAdult = false
-                    },
-                    label = {
-                        Text("شبکه‌ها")
-                    }
-                )
-
-                FilterChip(
-                    selected = showAdult,
-                    onClick = {
-                        if (adultConfirmed) {
-                            showAdult = true
-                        } else {
-                            showAdultConfirm = true
-                        }
-                    },
-                    label = {
-                        Text("+۱۸")
-                    }
-                )
-            }
-
-            if (showAdultConfirm) {
-                AlertDialog(
-                    onDismissRequest = {
-                        showAdultConfirm = false
-                    },
-                    title = {
-                        Text("بخش مخصوص بزرگسالان")
-                    },
-                    text = {
-                        Text(
-                            "این بخش فقط برای افراد ۱۸ سال به بالا و محتوای قانونی و دارای مجوز است. آیا بالای ۱۸ سال هستید؟"
-                        )
-                    },
-                    confirmButton = {
-                        TextButton(
-                            onClick = {
-                                adultConfirmed = true
-                                showAdult = true
-                                showAdultConfirm = false
-                            }
-                        ) {
-                            Text("بله، بالای ۱۸ سال هستم")
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(
-                            onClick = {
-                                showAdultConfirm = false
-                            }
-                        ) {
-                            Text("بازگشت")
-                        }
-                    }
-                )
-            }
-
-            if (!showAdult) {
-                Spacer(Modifier.height(8.dp))
-
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement =
-                        Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        "کشورها",
-                        color = Gold,
-                        fontWeight = FontWeight.Bold
-                    )
-
-                    OutlinedButton(
-                        onClick = {
-                            loadCountry(selectedCountry)
-                        },
-                        enabled = !loading
-                    ) {
-                        Text("⟳ به‌روزرسانی کانال‌ها")
-                    }
-                }
-
-                androidx.compose.foundation.lazy.LazyRow(
-                    horizontalArrangement =
-                        Arrangement.spacedBy(6.dp)
-                ) {
-                    items(countries) { country ->
-                        FilterChip(
-                            selected =
-                                selectedCountry.code == country.code,
-                            onClick = {
-                                loadCountry(country)
-                            },
-                            label = {
+                                    .align(Alignment.TopEnd)
+                                    .padding(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
                                 Text(
-                                    "${flagFor(country.code)}  ${country.name}"
+                                    selectedChannel!!.name,
+                                    color = Color.White,
+                                    modifier = Modifier
+                                        .background(Color(0x9905091C), RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
                                 )
-                            },
-                            colors =
-                                FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor =
-                                        Color(0xFF244B65),
-                                    selectedLabelColor = Gold,
-                                    labelColor = Crystal
-                                )
-                        )
+                                TextButton(onClick = { setFullscreen(true) }) {
+                                    Text("⛶ تمام‌صفحه", color = Color.White)
+                                }
+                                TextButton(onClick = { closePlayer() }) {
+                                    Text("بستن", color = Color.White)
+                                }
+                            }
+                        } else {
+                            Text(
+                                "پخش زنده",
+                                color = Color.White,
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(14.dp)
+                                    .background(Color(0x9905091C), RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
                     }
                 }
-            } else {
-                Text(
-                    "فقط فهرست بزرگسالان قانونی که خودتان اضافه کرده‌اید نمایش داده می‌شود.",
-                    color = Crystal
-                )
-            }
-
-            Spacer(Modifier.height(8.dp))
-
-            OutlinedTextField(
-                value = search,
-                onValueChange = {
-                    search = it
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp),
-                label = {
-                    Text(
-                        "جست‌وجوی شبکه",
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                },
-                textStyle =
-                    MaterialTheme.typography.bodySmall,
-                singleLine = true
-            )
-
-            Spacer(Modifier.height(8.dp))
-
-            Text(
-                status,
-                color = Crystal,
-                style = MaterialTheme.typography.bodySmall
-            )
-
-            if (loading) {
-                LinearProgressIndicator(
-                    Modifier.fillMaxWidth()
-                )
-            }
-
-            if (
-                selectedChannel != null &&
-                !fullscreen
-            ) {
-                val current = selectedChannel!!
-
-                Spacer(Modifier.height(8.dp))
 
                 Card(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    colors = CardDefaults.cardColors(
-                        containerColor = Color.Black
-                    ),
-                    shape = RoundedCornerShape(16.dp)
+                        .weight(1.25f)
+                        .fillMaxHeight(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xE9091028)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
                 ) {
-                    Column(Modifier.fillMaxSize()) {
+                    Column(
+                        Modifier.fillMaxSize().padding(9.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(10.dp),
-                            horizontalArrangement =
-                                Arrangement.SpaceBetween,
-                            verticalAlignment =
-                                Alignment.CenterVertically
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("لیست کانال‌ها", color = Color.White, fontWeight = FontWeight.Bold)
+                            Text("▣", color = Blue, style = MaterialTheme.typography.titleLarge)
+                        }
+
+                        OutlinedTextField(
+                            value = search,
+                            onValueChange = { search = it },
+                            modifier = Modifier.fillMaxWidth().height(51.dp),
+                            placeholder = { Text("جستجوی کانال...", color = Color.Gray) },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodySmall,
+                            shape = RoundedCornerShape(12.dp)
+                        )
+
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                current.name,
+                                selectedCountry.name,
                                 color = Gold,
-                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.labelMedium,
                                 modifier = Modifier.weight(1f)
                             )
-
-                            Row(
-                                verticalAlignment =
-                                    Alignment.CenterVertically
-                            ) {
-                                TextButton(
-                                    onClick = {
-                                        setFullscreen(true)
-                                    }
-                                ) {
-                                    Text("⛶ تمام‌صفحه")
-                                }
-
-                                TextButton(
-                                    onClick = {
-                                        closePlayer()
-                                    }
-                                ) {
-                                    Text("بستن")
-                                }
-                            }
+                            TextButton(
+                                onClick = { loadCountry(selectedCountry) },
+                                enabled = !loading,
+                                contentPadding = PaddingValues(horizontal = 5.dp)
+                            ) { Text("↻", color = Blue) }
                         }
 
-                        AndroidView(
-                            factory = { viewContext ->
-                                PlayerView(viewContext).apply {
-                                    this.player = player
-                                    useController = true
-                                    resizeMode =
-                                        AspectRatioFrameLayout.RESIZE_MODE_FIT
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f)
-                        )
-
-                        Text(
-                            playerStatus,
-                            color = Crystal,
-                            modifier = Modifier.padding(
-                                horizontal = 10.dp,
-                                vertical = 4.dp
-                            )
-                        )
-
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 8.dp),
-                            verticalAlignment =
-                                Alignment.CenterVertically,
-                            horizontalArrangement =
-                                Arrangement.spacedBy(8.dp)
+                        androidx.compose.foundation.lazy.LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            FilterChip(
-                                selected = liveDubEnabled,
-                                onClick = {
-                                    liveDubEnabled = !liveDubEnabled
-                                },
-                                label = {
-                                    Text(
-                                        if (liveDubEnabled) {
-                                            "دوبله خودکار روشن"
-                                        } else {
-                                            "دوبله خودکار خاموش"
-                                        }
-                                    )
-                                }
-                            )
-
-                            FilterChip(
-                                selected = dubVoice == "Kore",
-                                onClick = {
-                                    dubVoice = "Kore"
-                                },
-                                label = {
-                                    Text("صدای زن")
-                                }
-                            )
-
-                            FilterChip(
-                                selected = dubVoice == "Charon",
-                                onClick = {
-                                    dubVoice = "Charon"
-                                },
-                                label = {
-                                    Text("صدای مرد")
-                                }
-                            )
-                        }
-
-                        if (
-                            aiOutput.isNotBlank() &&
-                            liveDubEnabled
-                        ) {
-                            Text(
-                                aiOutput.take(350),
-                                color = Crystal,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(
-                                        horizontal = 10.dp,
-                                        vertical = 3.dp
-                                    ),
-                                style =
-                                    MaterialTheme.typography.bodySmall
-                            )
-                        }
-
-                        Text(
-                            "صدای شبکه: ${(channelVolume * 100).toInt()}٪",
-                            color = Gold,
-                            modifier = Modifier.padding(
-                                horizontal = 10.dp
-                            )
-                        )
-
-                        CompositionLocalProvider(
-                            LocalMinimumInteractiveComponentSize provides 0.dp
-                        ) {
-                            Slider(
-                                value = channelVolume,
-                                onValueChange = {
-                                    channelVolume = it
-
-                                    player.volume =
-                                        if (
-                                            reduceOriginalDuringDub &&
-                                            voicePlayer.isPlaying
-                                        ) {
-                                            it * 0.16f
-                                        } else {
-                                            it
-                                        }
-                                },
-                                valueRange = 0f..1f,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(22.dp)
-                                    .padding(horizontal = 12.dp)
-                                    .graphicsLayer {
-                                        scaleY = 0.62f
-                                    }
-                            )
-                        }
-
-                        Row(
-                            verticalAlignment =
-                                Alignment.CenterVertically
-                        ) {
-                            Checkbox(
-                                checked = reduceOriginalDuringDub,
-                                onCheckedChange = {
-                                    reduceOriginalDuringDub = it
-
-                                    player.volume =
-                                        if (
-                                            it &&
-                                            voicePlayer.isPlaying
-                                        ) {
-                                            channelVolume * 0.16f
-                                        } else {
-                                            channelVolume
-                                        }
-                                }
-                            )
-
-                            Text(
-                                "کم‌کردن صدای شبکه هنگام دوبله",
-                                color = Crystal
-                            )
-                        }
-
-                        Text(
-                            "صدای دوبله: ${(dubVolume * 100).toInt()}٪",
-                            color = Gold,
-                            modifier = Modifier.padding(
-                                horizontal = 10.dp
-                            )
-                        )
-
-                        CompositionLocalProvider(
-                            LocalMinimumInteractiveComponentSize provides 0.dp
-                        ) {
-                            Slider(
-                                value = dubVolume,
-                                onValueChange = {
-                                    dubVolume = it
-                                    voicePlayer.volume = it
-                                },
-                                valueRange = 0f..1f,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(22.dp)
-                                    .padding(horizontal = 12.dp)
-                                    .graphicsLayer {
-                                        scaleY = 0.62f
-                                    }
-                            )
-                        }
-                    }
-                }
-
-            } else if (selectedChannel == null) {
-                Text(
-                    if (showAdult) {
-                        "شبکه‌های +۱۸"
-                    } else {
-                        "فهرست شبکه‌ها"
-                    },
-                    color = Gold,
-                    fontWeight = FontWeight.Bold
-                )
-
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    verticalArrangement =
-                        Arrangement.spacedBy(6.dp)
-                ) {
-                    items(visibleChannels) { channel ->
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    if (channel.url.isNotBlank()) {
-                                        play(channel)
-                                    } else {
-                                        status =
-                                            "برای پخش ${channel.name} باید اشتراک یا لینک رسمی و مجاز تهیه شود."
-                                    }
-                                },
-                            colors = CardDefaults.cardColors(
-                                containerColor = Panel
-                            ),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                verticalAlignment =
-                                    Alignment.CenterVertically
-                            ) {
-                                if (channel.logoUrl.isNotBlank()) {
-                                    AsyncImage(
-                                        model = channel.logoUrl,
-                                        contentDescription = "لوگوی ${channel.name}",
-                                        modifier = Modifier.size(42.dp)
-                                    )
-                                    Spacer(Modifier.width(10.dp))
-                                }
-                                Column(
-                                    Modifier.weight(1f)
-                                ) {
-                                    Text(
-                                        channel.name,
-                                        color = Gold,
-                                        fontWeight = FontWeight.Bold
-                                    )
-
-                                    if (channel.group.isNotBlank()) {
+                            items(countries) { country ->
+                                FilterChip(
+                                    selected = selectedCountry.code == country.code,
+                                    onClick = { loadCountry(country) },
+                                    label = {
                                         Text(
-                                            channel.group,
-                                            color = Crystal,
-                                            style =
-                                                MaterialTheme.typography.labelSmall
+                                            "${flagFor(country.code)} ${country.name}",
+                                            maxLines = 1,
+                                            style = MaterialTheme.typography.labelSmall
                                         )
-                                    }
-                                }
-
-                                Text(
-                                    if (channel.url.isNotBlank()) {
-                                        "▶ پخش"
-                                    } else {
-                                        "نیازمند لینک رسمی"
                                     },
-                                    color =
-                                        if (channel.url.isNotBlank()) {
-                                            Blue
-                                        } else {
-                                            Crystal
-                                        },
-                                    fontWeight = FontWeight.Bold
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = Color(0xFF4A168D),
+                                        selectedLabelColor = Color.White,
+                                        labelColor = Crystal
+                                    )
                                 )
                             }
                         }
-                    }
 
-                    if (visibleChannels.isEmpty()) {
-                        item {
-                            Text(
-                                if (showAdult) {
-                                    "فهرست شبکه‌های +۱۸ خالی است."
-                                } else {
-                                    "برای دریافت شبکه‌ها یک کشور را انتخاب کنید یا فهرست M3U اضافه کنید."
-                                },
-                                color = Crystal,
-                                modifier = Modifier.padding(16.dp)
+                        if (loading) {
+                            LinearProgressIndicator(
+                                Modifier.fillMaxWidth(),
+                                color = Color(0xFF9B42FF)
                             )
+                        }
+
+                        Text(
+                            status,
+                            color = Crystal,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 2
+                        )
+
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            items(visibleChannels) { channel ->
+                                val isSelected = selectedChannel?.url == channel.url
+                                Card(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            if (channel.url.isNotBlank()) {
+                                                play(channel)
+                                            } else {
+                                                status = "برای پخش ${channel.name} لینک رسمی و مجاز لازم است."
+                                            }
+                                        },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = if (isSelected) Color(0xFF45139A) else Color(0xFF0D142A)
+                                    )
+                                ) {
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            if (channel.url.isNotBlank()) "▶" else "HD",
+                                            color = if (isSelected) Color.White else Blue,
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                        Spacer(Modifier.width(7.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                channel.name,
+                                                color = Color.White,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                style = MaterialTheme.typography.bodySmall
+                                            )
+                                            if (channel.group.isNotBlank()) {
+                                                Text(
+                                                    channel.group,
+                                                    color = Crystal,
+                                                    maxLines = 1,
+                                                    style = MaterialTheme.typography.labelSmall
+                                                )
+                                            }
+                                        }
+                                        if (channel.logoUrl.isNotBlank()) {
+                                            AsyncImage(
+                                                model = channel.logoUrl,
+                                                contentDescription = "لوگوی ${channel.name}",
+                                                modifier = Modifier.size(34.dp)
+                                            )
+                                        } else {
+                                            Box(
+                                                Modifier.size(34.dp)
+                                                    .background(
+                                                        Brush.linearGradient(
+                                                            listOf(Color(0xFF1D8BFF), Color(0xFF7C35FF))
+                                                        ),
+                                                        RoundedCornerShape(8.dp)
+                                                    ),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(channel.name.take(1), color = Color.White, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if (visibleChannels.isEmpty()) {
+                                item {
+                                    Text(
+                                        "کانالی پیدا نشد؛ کشور دیگری انتخاب کنید یا فهرست M3U اضافه کنید.",
+                                        color = Crystal,
+                                        modifier = Modifier.padding(8.dp),
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(9.dp))
+
+            // Bottom neon action tiles in the same visual language as the reference.
+            Row(
+                Modifier.fillMaxWidth().height(66.dp),
+                horizontalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                val actions = listOf(
+                    Triple("⚙", "تنظیمات", Color(0xFF168BFF)),
+                    Triple("♙", "هوش مصنوعی", Color(0xFF9B42FF)),
+                    Triple("★", "علاقه‌مندی‌ها", Color(0xFFFFB21C)),
+                    Triple("◴", "پخش اخیر", Color(0xFF27D879)),
+                    Triple("ⓘ", "درباره برنامه", Color(0xFF20D9FF))
+                )
+                actions.forEachIndexed { index, action ->
+                    Card(
+                        modifier = Modifier.weight(1f).fillMaxHeight().clickable {
+                            when (index) {
+                                0 -> showPlaylist = true
+                                1 -> showAi = true
+                                2 -> status = "علاقه‌مندی‌ها در نسخه بعدی تکمیل می‌شود."
+                                3 -> status = selectedChannel?.name?.let { "آخرین شبکه: $it" } ?: "هنوز شبکه‌ای پخش نشده است."
+                                4 -> status = "SAFA TV · Global Television"
+                            }
+                        },
+                        shape = RoundedCornerShape(17.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF0B1028)),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 5.dp)
+                    ) {
+                        Column(
+                            Modifier.fillMaxSize().padding(4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text(action.first, color = action.third, style = MaterialTheme.typography.titleLarge)
+                            Text(action.second, color = Color.White, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        }
+                    }
+                }
+                Card(
+                    modifier = Modifier.weight(1.65f).fillMaxHeight().clickable { showTelegram = true },
+                    shape = RoundedCornerShape(17.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF170B35)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 5.dp)
+                ) {
+                    Row(
+                        Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Text("✦ AI", color = Color(0xFFB36CFF), fontWeight = FontWeight.Black)
+                            Text("وضعیت هوش مصنوعی", color = Color.White, style = MaterialTheme.typography.labelMedium)
+                            Text(if (geminiConnected == true) "● آماده به کار" else "● بررسی نشده",
+                                color = if (geminiConnected == true) Color(0xFF35D07F) else Gold,
+                                style = MaterialTheme.typography.labelSmall)
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text("♛ SAFA TV", color = Gold, fontWeight = FontWeight.Bold)
+                            Text("فیلم و سریال تلگرام", color = Crystal, style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
@@ -1542,6 +1405,10 @@ private fun SafaScreen() {
                             factory = { ctx -> WebView(ctx).apply {
                                 settings.javaScriptEnabled = true
                                 settings.domStorageEnabled = true
+                                settings.loadsImagesAutomatically = true
+                                settings.useWideViewPort = true
+                                settings.loadWithOverviewMode = true
+                                settings.javaScriptCanOpenWindowsAutomatically = false
                                 webViewClient = WebViewClient()
                                 loadUrl(telegramUrl)
                             } },
@@ -1609,6 +1476,39 @@ private fun SafaScreen() {
                             ) {
                                 Text("آزمایش اتصال")
                             }
+                        }
+
+                        OutlinedTextField(
+                            value = aiApiKey,
+                            onValueChange = {
+                                aiApiKey = it
+                                aiKeySaved = false
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Gemini API Key · ذخیره رمزنگاری‌شده روی دستگاه") },
+                            placeholder = { Text("کلید API را وارد کنید") },
+                            singleLine = true,
+                            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation()
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Button(
+                                onClick = {
+                                    secureAiPrefs.edit().putString("gemini_api_key", aiApiKey.trim()).apply()
+                                    aiKeySaved = true
+                                },
+                                enabled = aiApiKey.isNotBlank()
+                            ) { Text("ذخیره کلید") }
+                            OutlinedButton(
+                                onClick = {
+                                    aiApiKey = ""
+                                    secureAiPrefs.edit().remove("gemini_api_key").apply()
+                                    aiKeySaved = false
+                                }
+                            ) { Text("حذف کلید") }
+                            if (aiKeySaved) Text("ذخیره شد", color = Color(0xFF35D07F))
                         }
 
                         OutlinedTextField(
@@ -2373,3 +2273,81 @@ private fun callWorkerSpeech(
         connection.disconnect()
     }
 }
+
+
+private fun callGeminiDirect(
+    apiKey: String,
+    input: String
+): String {
+    if (apiKey.isBlank()) {
+        throw IllegalStateException("کلید Gemini API وارد نشده است.")
+    }
+    if (input.isBlank()) {
+        throw IllegalArgumentException("متنی برای ارسال وارد نشده است.")
+    }
+
+    val endpoint =
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+
+    val connection =
+        (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 20000
+            readTimeout = 90000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            setRequestProperty("x-goog-api-key", apiKey.trim())
+        }
+
+    try {
+        val body = JSONObject()
+            .put(
+                "contents",
+                org.json.JSONArray().put(
+                    JSONObject().put(
+                        "parts",
+                        org.json.JSONArray().put(JSONObject().put("text", input))
+                    )
+                )
+            )
+        connection.outputStream.use {
+            it.write(body.toString().toByteArray(Charsets.UTF_8))
+        }
+
+        val code = connection.responseCode
+        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+        val raw = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+            ?: throw IllegalStateException("پاسخ خالی از Gemini (HTTP $code)")
+        val result = JSONObject(raw)
+
+        if (code !in 200..299) {
+            val message = result.optJSONObject("error")?.optString("message")
+                ?: "درخواست Gemini ناموفق بود (HTTP $code)"
+            throw IllegalStateException(message)
+        }
+
+        val candidates = result.optJSONArray("candidates")
+        val content = candidates?.optJSONObject(0)?.optJSONObject("content")
+        val parts = content?.optJSONArray("parts")
+        val answer = buildString {
+            if (parts != null) {
+                for (i in 0 until parts.length()) {
+                    val part = parts.optJSONObject(i)
+                    val text = part?.optString("text").orEmpty()
+                    if (text.isNotBlank()) {
+                        if (isNotEmpty()) append("\n")
+                        append(text)
+                    }
+                }
+            }
+        }.trim()
+
+        if (answer.isBlank()) {
+            throw IllegalStateException("پاسخ متنی از Gemini دریافت نشد.")
+        }
+        return answer
+    } finally {
+        connection.disconnect()
+    }
+}
+
