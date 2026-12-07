@@ -7,6 +7,8 @@ import android.content.pm.ActivityInfo
 import android.os.Bundle
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -31,6 +33,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import coil.compose.AsyncImage
+import androidx.compose.ui.window.Dialog
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -57,10 +61,10 @@ import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-private val Navy = Color(0xFF041321)
-private val Panel = Color(0xFF102B43)
-private val Blue = Color(0xFF55C8FF)
-private val Crystal = Color(0xFFBDEFFF)
+private val Navy = Color(0xFF07091D)
+private val Panel = Color(0xFF10132B)
+private val Blue = Color(0xFF20D9FF)
+private val Crystal = Color(0xFFE6E9FF)
 private val Gold = Color(0xFFFFD978)
 
 private const val WORKER_URL =
@@ -70,7 +74,8 @@ data class TVChannel(
     val name: String,
     val url: String,
     val group: String = "",
-    val adult: Boolean = false
+    val adult: Boolean = false,
+    val logoUrl: String = ""
 )
 
 data class Country(
@@ -147,7 +152,8 @@ private val countries = listOf(
     Country("قطر", "qa"),
     Country("کویت", "kw"),
     Country("لبنان", "lb"),
-    Country("اردن", "jo")
+    Country("اردن", "jo"),
+    Country("اسرائیل", "il")
 )
 
 class MainActivity : ComponentActivity() {
@@ -199,6 +205,8 @@ private fun SafaScreen() {
     var showAi by remember { mutableStateOf(false) }
     var showPlaylist by remember { mutableStateOf(false) }
     var showAdult by remember { mutableStateOf(false) }
+    var showTelegram by remember { mutableStateOf(false) }
+    var telegramUrl by remember { mutableStateOf("https://t.me/s/Cinema_ekran") }
     var adultConfirmed by remember { mutableStateOf(false) }
     var showAdultConfirm by remember { mutableStateOf(false) }
 
@@ -945,12 +953,12 @@ private fun SafaScreen() {
                     }
 
                     OutlinedButton(
-                        onClick = {
-                            showPlaylist = true
-                        }
-                    ) {
-                        Text("افزودن لیست")
-                    }
+                        onClick = { showPlaylist = true }
+                    ) { Text("افزودن لیست") }
+
+                    OutlinedButton(
+                        onClick = { showTelegram = true }
+                    ) { Text("فیلم و سریال تلگرام") }
                 }
             }
 
@@ -1393,6 +1401,14 @@ private fun SafaScreen() {
                                 verticalAlignment =
                                     Alignment.CenterVertically
                             ) {
+                                if (channel.logoUrl.isNotBlank()) {
+                                    AsyncImage(
+                                        model = channel.logoUrl,
+                                        contentDescription = "لوگوی ${channel.name}",
+                                        modifier = Modifier.size(42.dp)
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                }
                                 Column(
                                     Modifier.weight(1f)
                                 ) {
@@ -1497,6 +1513,42 @@ private fun SafaScreen() {
                             "بستن",
                             color = Color.White
                         )
+                    }
+                }
+            }
+        }
+
+        if (showTelegram) {
+            Dialog(onDismissRequest = { showTelegram = false }) {
+                Card(
+                    modifier = Modifier.fillMaxWidth().fillMaxHeight(0.88f),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF080D25))
+                ) {
+                    Column(Modifier.fillMaxSize().padding(10.dp)) {
+                        Text("فیلم و سریال تلگرام", color = Color(0xFFE7D7FF), fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(
+                                "سینما اکران" to "https://t.me/s/Cinema_ekran",
+                                "سریال خارجی" to "https://t.me/s/Serieskhareji",
+                                "کانال سوم" to "https://t.me/+vPcQZoroefw5YzE8"
+                            ).forEach { (label, link) ->
+                                TextButton(onClick = { telegramUrl = link }) { Text(label, color = Color(0xFF55DFFF)) }
+                            }
+                        }
+                        AndroidView(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            factory = { ctx -> WebView(ctx).apply {
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                webViewClient = WebViewClient()
+                                loadUrl(telegramUrl)
+                            } },
+                            update = { view -> if (view.url != telegramUrl) view.loadUrl(telegramUrl) }
+                        )
+                        Text("اگر تلگرام نمایش محتوا را در مرورگر داخلی محدود کند، ممکن است ورود به حساب یا بازکردن لینک در تلگرام لازم باشد.", color = Color.LightGray, style = MaterialTheme.typography.labelSmall)
+                        TextButton(onClick = { showTelegram = false }) { Text("بستن", color = Color(0xFFFFD978)) }
                     }
                 }
             }
@@ -1729,9 +1781,9 @@ private fun flagFor(code: String): String {
 private fun GlassBrush() =
     Brush.horizontalGradient(
         listOf(
-            Color(0xDD17435C),
-            Color(0xDD6C5527),
-            Color(0xDD0A2039)
+            Color(0xFF170B3B),
+            Color(0xFF111A3D),
+            Color(0xFF07152D)
         )
     )
 
@@ -1759,6 +1811,7 @@ private suspend fun downloadM3u(
 
                 var name = ""
                 var group = ""
+                var logo = ""
 
                 reader.forEachLine { line ->
                     val trimmed = line.trim()
@@ -1775,6 +1828,9 @@ private suspend fun downloadM3u(
                                 ?.groupValues
                                 ?.getOrNull(1)
                                 .orEmpty()
+
+                            logo = Regex("""tvg-logo="([^"]*)"""")
+                                .find(trimmed)?.groupValues?.getOrNull(1).orEmpty()
 
                             name = trimmed
                                 .substringAfterLast(
@@ -1799,11 +1855,13 @@ private suspend fun downloadM3u(
                                 TVChannel(
                                     name,
                                     trimmed,
-                                    group
+                                    group,
+                                    logoUrl = logo
                                 )
                             )
 
                             name = ""
+                            logo = ""
                         }
                     }
                 }
