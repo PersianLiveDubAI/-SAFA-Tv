@@ -350,7 +350,7 @@ private fun SafaScreen() {
         aiBusy = true
         scope.launch {
             try {
-                val result = withContext(Dispatchers.IO) { callGemini(aiKey, "فقط بنویس: متصل") }
+                val result = withContext(Dispatchers.IO) { callWorkerGenerate("فقط بنویس: متصل", aiKey) }
                 geminiConnected = result.isNotBlank()
                 status = if (geminiConnected == true) "اتصال Gemini برقرار است" else "پاسخ Gemini خالی است"
             } catch (e: Exception) {
@@ -414,7 +414,7 @@ private fun SafaScreen() {
         aiOutput = ""
         scope.launch {
             val answer = withContext(Dispatchers.IO) {
-                try { callGemini(aiKey, aiInput) }
+                try { callWorkerGenerate(aiInput, aiKey) }
                 catch (e: Exception) { "خطا در ارتباط با Gemini: ${e.message ?: "نامشخص"}" }
             }
             aiOutput = answer
@@ -434,9 +434,9 @@ private fun SafaScreen() {
         aiBusy = true
         scope.launch {
             try {
-                // ترجمه مستقیم با همان کلید Gemini؛ به قرارداد نامشخص Worker وابسته نیست.
+                // ترجمه از طریق Worker؛ پاسخ Gemini در سرور به JSON استاندارد تبدیل می‌شود.
                 aiOutput = withContext(Dispatchers.IO) {
-                    callGemini(aiKey, "متن زیر را دقیق و روان به فارسی ترجمه کن. فقط ترجمه را برگردان:\n$aiInput")
+                    callWorkerTranslate(aiInput, aiKey)
                 }
                 geminiConnected = true
                 status = "ترجمه با Gemini انجام شد"
@@ -1098,6 +1098,37 @@ private fun ensureWav(audio: ByteArray, mimeType: String): ByteArray {
     return pcmToWav(audio, rate, 1)
 }
 
+private fun callWorkerGenerate(input: String, apiKey: String): String {
+    val connection = (URL("$WORKER_URL/generate").openConnection() as HttpURLConnection).apply {
+        requestMethod = "POST"
+        connectTimeout = 20000
+        readTimeout = 90000
+        doOutput = true
+        setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+    }
+    try {
+        val body = JSONObject().put("text", input).put("api_key", apiKey)
+        connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+        val code = connection.responseCode
+        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+        val raw = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+            ?: throw IllegalStateException("پاسخ سرور خالی است (HTTP $code)")
+        val result = try {
+            JSONObject(raw)
+        } catch (_: Exception) {
+            val preview = raw.take(180).replace("\\n", " ")
+            throw IllegalStateException("سرور به‌جای JSON پاسخ غیرمعتبر فرستاد (HTTP $code): $preview")
+        }
+        if (code !in 200..299 || !result.optBoolean("success")) {
+            throw IllegalStateException(result.optString("error", "درخواست Gemini ناموفق بود (HTTP $code)"))
+        }
+        return result.optString("text").takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("پاسخ متنی Gemini خالی است")
+    } finally {
+        connection.disconnect()
+    }
+}
+
 private fun callWorkerTranslate(input: String, apiKey: String): String {
     val connection = (URL("$WORKER_URL/translate").openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"
@@ -1113,7 +1144,11 @@ private fun callWorkerTranslate(input: String, apiKey: String): String {
         val stream = if (code in 200..299) connection.inputStream else connection.errorStream
         val response = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
             ?: throw IllegalStateException("پاسخ سرور خالی است")
-        val result = JSONObject(response)
+        val result = try {
+            JSONObject(response)
+        } catch (_: Exception) {
+            throw IllegalStateException("پاسخ Worker برای ترجمه JSON معتبر نیست (HTTP $code): ${response.take(180)}")
+        }
         if (code !in 200..299 || !result.optBoolean("success")) {
             throw IllegalStateException(result.optString("error", "ترجمه ناموفق بود"))
         }
