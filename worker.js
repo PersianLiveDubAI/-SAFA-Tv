@@ -1,4 +1,4 @@
-const VERSION = "4.6.0";
+const VERSION = "4.7.0";
 
 const TEXT_MODEL = "gemini-3.8-flash";
 const SPEECH_MODEL = "gemini-3.8-flash-tts";
@@ -21,6 +21,14 @@ function json(data, status = 200) {
   });
 }
 
+class GeminiRequestError extends Error {
+  constructor(message, status = 502, retryAfter = 0) {
+    super(message);
+    this.status = status;
+    this.retryAfter = retryAfter;
+  }
+}
+
 function getKey(body) {
   return typeof body?.api_key === "string"
     ? body.api_key.trim()
@@ -30,9 +38,11 @@ function getKey(body) {
 async function readBody(request) {
   try {
     const body = await request.json();
+
     if (!body || typeof body !== "object" || Array.isArray(body)) {
       throw new Error();
     }
+
     return body;
   } catch {
     throw new Error("درخواست JSON معتبر نیست.");
@@ -43,6 +53,7 @@ function requireText(value) {
   if (typeof value !== "string" || !value.trim()) {
     throw new Error("متنی برای پردازش ارسال نشده است.");
   }
+
   return value.trim();
 }
 
@@ -50,13 +61,37 @@ function safeError(error) {
   return String(error?.message || "خطای ناشناخته").slice(0, 700);
 }
 
-// ارتباط با Gemini همراه با تلاش مجدد برای خطاهای موقت
+function getRetrySeconds(result, message) {
+  const details = result?.error?.details || [];
+
+  const retryInfo = details.find(item =>
+    item["@type"]?.includes("RetryInfo")
+  );
+
+  if (retryInfo?.retryDelay) {
+    const seconds = parseFloat(retryInfo.retryDelay);
+
+    if (Number.isFinite(seconds)) {
+      return Math.ceil(seconds);
+    }
+  }
+
+  const match = message.match(/retry in\s+([\d.]+)\s*s/i);
+
+  return match ? Math.ceil(Number(match[1])) : 10;
+}
+
+// اتصال به Gemini با مدیریت صحیح محدودیت سهمیه
 async function callGemini(model, payload, key) {
-  if (!key) throw new Error("کلید Gemini وارد نشده است.");
+  if (!key) {
+    throw new GeminiRequestError(
+      "کلید Gemini وارد نشده است.",
+      401
+    );
+  }
 
   const endpoint =
-    `https://generativelanguage.googleapis.com/v1beta/models/` +
-    `${model}:generateContent`;
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 
   let lastError = "";
 
@@ -74,71 +109,105 @@ async function callGemini(model, payload, key) {
       const raw = await response.text();
 
       let result;
+
       try {
         result = JSON.parse(raw);
       } catch {
-        throw new Error(`پاسخ نامعتبر Gemini: HTTP ${response.status}`);
+        throw new GeminiRequestError(
+          `پاسخ نامعتبر Gemini: HTTP ${response.status}`,
+          response.status
+        );
       }
 
-      if (response.ok) return result;
+      if (response.ok) {
+        return result;
+      }
 
       const message =
-        result?.error?.message || `Gemini HTTP ${response.status}`;
+        result?.error?.message ||
+        `Gemini HTTP ${response.status}`;
 
-      lastError = message;
-
-      // فقط خطاهای موقت دوباره امتحان شوند.
-      if (
-        response.status !== 429 &&
-        response.status !== 500 &&
-        response.status !== 502 &&
-        response.status !== 503 &&
-        response.status !== 504
-      ) {
-        throw new Error(message);
+      // خطای سهمیه: بدون ارسال مجدد درخواست
+      if (response.status === 429) {
+        throw new GeminiRequestError(
+          "سهمیه درخواست Gemini تکمیل شده است. " + message,
+          429,
+          getRetrySeconds(result, message)
+        );
       }
+
+      // خطاهای موقت سرور
+      if (
+        [500, 502, 503, 504].includes(response.status) &&
+        attempt < 2
+      ) {
+        lastError = message;
+
+        await new Promise(resolve =>
+          setTimeout(resolve, 1000 * (attempt + 1))
+        );
+
+        continue;
+      }
+
+      throw new GeminiRequestError(
+        message,
+        response.status
+      );
 
     } catch (error) {
+      if (error instanceof GeminiRequestError) {
+        if (
+          error.status !== 500 &&
+          error.status !== 502 &&
+          error.status !== 503 &&
+          error.status !== 504
+        ) {
+          throw error;
+        }
+      }
+
       lastError = safeError(error);
 
-      if (
-        !lastError.includes("429") &&
-        !lastError.includes("500") &&
-        !lastError.includes("502") &&
-        !lastError.includes("503") &&
-        !lastError.includes("504")
-      ) {
-        throw error;
+      if (attempt < 2) {
+        await new Promise(resolve =>
+          setTimeout(resolve, 1000 * (attempt + 1))
+        );
       }
-    }
-
-    if (attempt < 2) {
-      await new Promise(resolve =>
-        setTimeout(resolve, 1200 * (attempt + 1))
-      );
     }
   }
 
-  throw new Error(lastError || "سرویس Gemini موقتاً در دسترس نیست.");
+  throw new GeminiRequestError(
+    lastError || "سرویس Gemini موقتاً در دسترس نیست.",
+    502
+  );
 }
 
+// استخراج متن پاسخ Gemini
 function getText(result) {
-  const parts = result?.candidates?.[0]?.content?.parts || [];
+  const parts =
+    result?.candidates?.[0]?.content?.parts || [];
 
   return parts
-    .filter(p => typeof p.text === "string")
-    .map(p => p.text)
+    .filter(part => typeof part.text === "string")
+    .map(part => part.text)
     .join("\n")
     .trim();
 }
 
+// استخراج فایل صوتی
 function getAudio(result) {
-  const parts = result?.candidates?.[0]?.content?.parts || [];
+  const parts =
+    result?.candidates?.[0]?.content?.parts || [];
 
-  const part = parts.find(p => p?.inlineData?.data);
+  const part = parts.find(
+    item => item?.inlineData?.data
+  );
 
   if (!part) {
-    const reason = result?.candidates?.[0]?.finishReason;
+    const reason =
+      result?.candidates?.[0]?.finishReason;
+
     throw new Error(
       reason
         ? `صدایی تولید نشد: ${reason}`
@@ -148,17 +217,21 @@ function getAudio(result) {
 
   return {
     audio_base64: part.inlineData.data,
-    audio_mime_type: part.inlineData.mimeType || "audio/wav",
+    audio_mime_type:
+      part.inlineData.mimeType || "audio/wav",
   };
 }
 
+// تولید متن هوش مصنوعی
 async function generateText(text, key) {
   const result = await callGemini(
     TEXT_MODEL,
     {
       contents: [{
         role: "user",
-        parts: [{ text: requireText(text) }],
+        parts: [{
+          text: requireText(text),
+        }],
       }],
       generationConfig: {
         temperature: 0.3,
@@ -169,11 +242,15 @@ async function generateText(text, key) {
   );
 
   const output = getText(result);
-  if (!output) throw new Error("پاسخ متنی Gemini خالی است.");
+
+  if (!output) {
+    throw new Error("پاسخ متنی Gemini خالی است.");
+  }
 
   return output;
 }
 
+// ترجمه فارسی
 async function translateText(text, key) {
   const result = await callGemini(
     TEXT_MODEL,
@@ -184,7 +261,8 @@ async function translateText(text, key) {
           text:
             "متن زیر را دقیق و روان به فارسی معیار ترجمه کن. " +
             "معنای جمله‌ها، نام‌ها و اعداد را حفظ کن. " +
-            "فقط ترجمه را بنویس:\n\n" + requireText(text),
+            "فقط ترجمه را بنویس:\n\n" +
+            requireText(text),
         }],
       }],
       generationConfig: {
@@ -196,12 +274,15 @@ async function translateText(text, key) {
   );
 
   const output = getText(result);
-  if (!output) throw new Error("ترجمه خالی دریافت شد.");
+
+  if (!output) {
+    throw new Error("ترجمه خالی دریافت شد.");
+  }
 
   return output;
 }
 
-// تولید صدای فارسی با Gemini TTS
+// تولید صدای زن یا مرد
 async function speechText(text, key, voice = "Kore") {
   const selectedVoice = ["Kore", "Charon"].includes(voice)
     ? voice
@@ -233,7 +314,7 @@ async function speechText(text, key, voice = "Kore") {
   return getAudio(result);
 }
 
-// تشخیص گفتار
+// تبدیل صوت به متن
 async function transcribeAudio(audio, mime, key) {
   if (typeof audio !== "string" || !audio.trim()) {
     throw new Error("فایل صوتی ارسال نشده است.");
@@ -251,8 +332,8 @@ async function transcribeAudio(audio, mime, key) {
         parts: [
           {
             text:
-              "گفتار داخل فایل صوتی را دقیقاً به زبان اصلی پیاده‌سازی کن. " +
-              "فقط متن گفتار را بنویس.",
+              "گفتار داخل فایل صوتی را دقیقاً به زبان اصلی " +
+              "پیاده‌سازی کن. فقط متن گفتار را بنویس.",
           },
           {
             inlineData: {
@@ -267,12 +348,15 @@ async function transcribeAudio(audio, mime, key) {
   );
 
   const output = getText(result);
-  if (!output) throw new Error("گفتاری تشخیص داده نشد.");
+
+  if (!output) {
+    throw new Error("گفتاری تشخیص داده نشد.");
+  }
 
   return output;
 }
 
-// تشخیص و ترجمه مستقیم صدای شبکه به فارسی
+// ترجمه مستقیم صدای شبکه به فارسی
 async function translateAudio(audio, mime, key) {
   if (typeof audio !== "string" || !audio.trim()) {
     throw new Error("فایل صوتی ارسال نشده است.");
@@ -290,8 +374,8 @@ async function translateAudio(audio, mime, key) {
         parts: [
           {
             text:
-              "صدای داخل فایل را بشنو، گفتار را تشخیص بده و مستقیماً " +
-              "به فارسی روان و طبیعی ترجمه کن. " +
+              "صدای داخل فایل را بشنو، گفتار را تشخیص بده " +
+              "و مستقیماً به فارسی روان و طبیعی ترجمه کن. " +
               "فقط ترجمه فارسی را برگردان.",
           },
           {
@@ -313,9 +397,13 @@ async function translateAudio(audio, mime, key) {
   return getText(result);
 }
 
+// دریافت فهرست شبکه‌های IPTV
 async function getChannels(url) {
-  const type = url.searchParams.get("type") || "countries";
-  const code = (url.searchParams.get("code") || "fas").toLowerCase();
+  const type =
+    url.searchParams.get("type") || "countries";
+
+  const code =
+    (url.searchParams.get("code") || "fas").toLowerCase();
 
   if (!["countries", "languages"].includes(type)) {
     throw new Error("نوع فهرست معتبر نیست.");
@@ -339,7 +427,9 @@ async function getChannels(url) {
   );
 
   if (!response.ok) {
-    throw new Error(`دریافت شبکه‌ها ناموفق بود: ${response.status}`);
+    throw new Error(
+      `دریافت شبکه‌ها ناموفق بود: ${response.status}`
+    );
   }
 
   const playlist = await response.text();
@@ -351,14 +441,17 @@ async function getChannels(url) {
   return new Response(playlist, {
     headers: {
       ...CORS,
-      "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
+      "Content-Type":
+        "application/vnd.apple.mpegurl; charset=utf-8",
       "Cache-Control": "public, max-age=300",
     },
   });
 }
 
+// مسیر اصلی Worker
 export default {
   async fetch(request, env) {
+
     if (request.method === "OPTIONS") {
       return new Response(null, {
         status: 204,
@@ -367,20 +460,27 @@ export default {
     }
 
     const url = new URL(request.url);
-    const path = url.pathname.replace(/\/+$/, "") || "/";
+
+    const path =
+      url.pathname.replace(/\/+$/, "") || "/";
 
     try {
+
+      // درخواست‌های GET
       if (request.method === "GET") {
+
         if (path === "/" || path === "/health") {
           return json({
             name: "SAFA TV Backend",
             status: "online",
             version: VERSION,
             provider: "Google Gemini",
+
             models: {
               text: TEXT_MODEL,
               speech: SPEECH_MODEL,
             },
+
             endpoints: [
               "GET /health",
               "GET /channels?type=countries&code=de",
@@ -412,104 +512,4 @@ export default {
       }
 
       const body = await readBody(request);
-      const key = getKey(body);
-
-      if (path === "/generate") {
-        return json({
-          success: true,
-          text: await generateText(body.text, key),
-          provider: "gemini",
-          version: VERSION,
-        });
-      }
-
-      if (path === "/translate") {
-        return json({
-          success: true,
-          translated_text: await translateText(body.text, key),
-          provider: "gemini",
-          version: VERSION,
-        });
-      }
-
-      if (path === "/speech") {
-        return json({
-          success: true,
-          ...await speechText(
-            body.text,
-            key,
-            body.voice || "Kore"
-          ),
-          provider: "gemini",
-          version: VERSION,
-        });
-      }
-
-      if (path === "/transcribe") {
-        return json({
-          success: true,
-          original_text: await transcribeAudio(
-            body.audio_base64,
-            body.mime_type || "audio/wav",
-            key
-          ),
-          version: VERSION,
-        });
-      }
-
-      if (path === "/dub") {
-        const translated = await translateAudio(
-          body.audio_base64,
-          body.mime_type || "audio/wav",
-          key
-        );
-
-        if (!translated) {
-          return json({
-            success: true,
-            translated_text: "",
-            audio_base64: "",
-            audio_mime_type: "audio/wav",
-            provider: "gemini",
-            version: VERSION,
-          });
-        }
-
-        const audio = await speechText(
-          translated,
-          key,
-          body.voice || "Kore"
-        );
-
-        return json({
-          success: true,
-          original_text: "",
-          translated_text: translated,
-          ...audio,
-          provider: "gemini",
-          version: VERSION,
-        });
-      }
-
-      return json({
-        success: false,
-        error: "مسیر پیدا نشد.",
-      }, 404);
-
-    } catch (error) {
-      const message = safeError(error);
-
-      const status =
-        message.includes("کلید Gemini وارد نشده") ? 401 :
-        message.includes("حجم فایل صوتی") ? 413 :
-        message.includes("JSON معتبر") ? 400 :
-        502;
-
-      return json({
-        success: false,
-        error: message,
-        version: VERSION,
-      }, status);
-    }
-  },
-};
+      const key = get
