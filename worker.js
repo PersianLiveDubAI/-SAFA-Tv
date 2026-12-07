@@ -513,3 +513,99 @@ export default {
 
       const body = await readBody(request);
       const key = get
+      const body = await readBody(request);
+      const key = getKey(body);
+
+      if (path === "/generate") {
+        return json({
+          success: true,
+          text: await generateText(body.text, key),
+          provider: "gemini",
+          version: VERSION,
+        });
+      }
+
+      if (path === "/translate") {
+        return json({
+          success: true,
+          translated_text: await translateText(body.text, key),
+          provider: "gemini",
+          version: VERSION,
+        });
+      }
+
+      if (path === "/speech") {
+        return json({
+          success: true,
+          ...await speechText(
+            body.text,
+            key,
+            body.voice || "Kore"
+          ),
+          provider: "gemini",
+          version: VERSION,
+        });
+      }
+
+      if (path === "/transcribe") {
+        return json({
+          success: true,
+          original_text: await transcribeAudio(
+            body.audio_base64,
+            body.mime_type || "audio/wav",
+            key
+          ),
+          version: VERSION,
+        });
+      }
+
+      if (path === "/dub") {
+        const translated = await translateAudio(
+          body.audio_base64,
+          body.mime_type || "audio/wav",
+          key
+        );
+
+        if (!translated) {
+          throw new Error("ترجمه صوتی دریافت نشد.");
+        }
+
+        const audio = await speechText(
+          translated,
+          key,
+          body.voice || "Kore"
+        );
+
+        return json({
+          success: true,
+          original_text: "",
+          translated_text: translated,
+          ...audio,
+          provider: "gemini",
+          version: VERSION,
+        });
+      }
+
+      return json({
+        success: false,
+        error: "مسیر پیدا نشد.",
+      }, 404);
+
+    } catch (error) {
+      const message = safeError(error);
+
+      const status = error instanceof GeminiRequestError
+        ? error.status
+        : message.includes("JSON معتبر") ? 400
+        : message.includes("حجم فایل صوتی") ? 413
+        : 502;
+
+      return json({
+        success: false,
+        error: message,
+        retry_after: error.retryAfter || 0,
+        version: VERSION,
+      }, status);
+    }
+  },
+};
