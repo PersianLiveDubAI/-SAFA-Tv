@@ -66,11 +66,15 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Locale
 
-private val Navy = Color(0xFF07091D)
-private val Panel = Color(0xFF10132B)
-private val Blue = Color(0xFF20D9FF)
-private val Crystal = Color(0xFFE6E9FF)
-private val Gold = Color(0xFFFFD978)
+private val Navy = Color(0xFF05051B)
+private val Panel = Color(0xFF100B35)
+private val Blue = Color(0xFF00DFFF)
+private val Crystal = Color(0xFFF5F0FF)
+private val Gold = Color(0xFFFFC928)
+private val NeonPurple = Color(0xFF9900FF)
+private val NeonPink = Color(0xFFFF00E5)
+private val NeonBlue = Color(0xFF0066FF)
+private val NeonCyan = Color(0xFF00F5FF)
 
 private const val WORKER_URL =
     "https://safa-tv.reza1400sho1400.workers.dev"
@@ -166,11 +170,17 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
-                    primary = Color(0xFF8A35FF),
-                    secondary = Blue,
-                    background = Color(0xFF050719),
-                    surface = Color(0xFF0B1028),
-                    surfaceVariant = Color(0xFF151632)
+                    primary = NeonPurple,
+                    onPrimary = Color.White,
+                    secondary = NeonCyan,
+                    onSecondary = Color(0xFF001018),
+                    background = Navy,
+                    onBackground = Crystal,
+                    surface = Panel,
+                    onSurface = Crystal,
+                    surfaceVariant = Color(0xFF191344),
+                    onSurfaceVariant = Color(0xFFE0D9FF),
+                    tertiary = NeonPink
                 ),
                 shapes = Shapes(
                     extraSmall = RoundedCornerShape(8.dp),
@@ -777,9 +787,9 @@ private fun SafaScreen() {
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        Color(0xFF061A2B),
+                        Color(0xFF10002D),
                         Navy,
-                        Color(0xFF020A12)
+                        Color(0xFF02051B)
                     )
                 )
             )
@@ -790,9 +800,10 @@ private fun SafaScreen() {
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            Color(0xFF08051F),
-                            Color(0xFF10102F),
-                            Color(0xFF030817)
+                            Color(0xFF080020),
+                            Color(0xFF26006B),
+                            Color(0xFF080A35),
+                            Color(0xFF001A55)
                         )
                     )
                 )
@@ -923,9 +934,9 @@ private fun SafaScreen() {
                                         .background(
                                             Brush.linearGradient(
                                                 listOf(
-                                                    Color(0xFF31105C),
-                                                    Color(0xFF111D48),
-                                                    Color(0xFF071326)
+                                                    Color(0xFF39006B),
+                                                    Color(0xFF10104A),
+                                                    Color(0xFF001A38)
                                                 )
                                             )
                                         ),
