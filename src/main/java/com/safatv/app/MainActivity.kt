@@ -230,6 +230,7 @@ private fun SafaScreen() {
     var showPlaylist by remember { mutableStateOf(false) }
     var showSoundDialog by remember { mutableStateOf(false) }
     var showTelegram by remember { mutableStateOf(false) }
+    var showAbout by remember { mutableStateOf(false) }
     var telegramUrl by remember {
         mutableStateOf("https://t.me/s/Cinema_ekran")
     }
@@ -391,6 +392,7 @@ private fun SafaScreen() {
             showChannelList ||
             showPlaylist ||
             showTelegram ||
+            showAbout ||
             showSoundDialog
     ) {
         when {
@@ -400,6 +402,7 @@ private fun SafaScreen() {
             selectedChannel != null -> closePlayer()
             showPlaylist -> showPlaylist = false
             showTelegram -> showTelegram = false
+            showAbout -> showAbout = false
             showSoundDialog -> showSoundDialog = false
         }
     }
@@ -824,9 +827,10 @@ private fun SafaScreen() {
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        Color(0xFF102B70),
-                        Color(0xFF10245A),
-                        Color(0xFF071638)
+                        Color(0xFF182B72),
+                        Color(0xFF30236F),
+                        Color(0xFF123B70),
+                        Color(0xFF102653)
                     )
                 )
             )
@@ -837,9 +841,10 @@ private fun SafaScreen() {
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            Color(0xFF102B62),
-                            Color(0xFF101D4B),
-                            Color(0xFF07142F)
+                            Color(0xFF19366F),
+                            Color(0xFF29245F),
+                            Color(0xFF12365F),
+                            Color(0xFF10264F)
                         )
                     )
                 )
@@ -849,8 +854,8 @@ private fun SafaScreen() {
             // Header: logo, country flags, search and red channel-search action
             Card(
                 Modifier.fillMaxWidth().height(66.dp)
-                    .border(1.5.dp, Color(0xFF13DFFF), RoundedCornerShape(18.dp))
-                    .shadow(16.dp, RoundedCornerShape(18.dp)),
+                    .border(1.dp, Color(0xFF62E9FF), RoundedCornerShape(18.dp))
+                    .shadow(23.dp, RoundedCornerShape(18.dp), ambientColor = Color(0xFF5B39FF), spotColor = Color(0xFF18DFFF)),
                 shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = Color(0xF2050A24))
             ) {
@@ -934,8 +939,8 @@ private fun SafaScreen() {
                     if (showChannelList) {
                         Card(
                             Modifier.width(238.dp).fillMaxHeight()
-                                .border(2.5.dp, Color(0xFFB52CFF), RoundedCornerShape(18.dp))
-                                .shadow(23.dp, Color(0xFF7B24FF), RoundedCornerShape(18.dp)),
+                                .border(1.4.dp, Color(0xFFD68BFF), RoundedCornerShape(18.dp))
+                                .shadow(30.dp, RoundedCornerShape(18.dp), ambientColor = Color(0xFF9A35FF), spotColor = Color(0xFF9A35FF)),
                             shape = RoundedCornerShape(18.dp),
                             colors = CardDefaults.cardColors(containerColor = Color(0xF2070D27))
                         ) {
@@ -1002,8 +1007,8 @@ private fun SafaScreen() {
 
                     Card(
                         Modifier.weight(1f).fillMaxHeight()
-                            .border(3.dp, Color(0xFF20DFFF), RoundedCornerShape(20.dp))
-                            .shadow(26.dp, Color(0xFF13CFFF), RoundedCornerShape(20.dp)),
+                            .border(1.6.dp, Color(0xFF70F2FF), RoundedCornerShape(20.dp))
+                            .shadow(31.dp, RoundedCornerShape(20.dp), ambientColor = Color(0xFF13CFFF), spotColor = Color(0xFF7B38FF)),
                         shape = RoundedCornerShape(20.dp),
                         colors = CardDefaults.cardColors(containerColor = Color(0xFF071B49)),
                         elevation = CardDefaults.cardElevation(12.dp)
@@ -1084,15 +1089,15 @@ private fun SafaScreen() {
                     showAi = true
                     status = if (aiApiKey.isBlank()) "برای Gemini ابتدا کلید API را در تنظیمات وارد کنید" else "برای شروع دوبله، اتصال Gemini را آزمایش کنید"
                 }
-                NeonBottomTile("➤", "تلگرام", Color(0xFF25BFFF), Modifier.weight(1f)) {
-                    runCatching {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://t.me/Tnhabrayto")))
-                    }.onFailure { status = "باز کردن تلگرام ممکن نشد: ${it.message ?: "خطا"}" }
+                NeonBottomTile("ⓘ", "درباره", Color(0xFF25BFFF), Modifier.weight(1f)) {
+                    showAbout = true
                 }
-                NeonBottomTile("⟳", "آپدیت کانال", Color(0xFFFF36F5), Modifier.weight(1f)) {
-                    runCatching {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://t.me/Tnhabrayto")))
-                    }.onFailure { status = "باز کردن کانال ممکن نشد: ${it.message ?: "خطا"}" }
+                NeonBottomTile("⟳", "بروزرسانی شبکه", Color(0xFFFF36F5), Modifier.weight(0.72f)) {
+                    showFavorites = false
+                    showRecent = false
+                    showAdult = false
+                    loadCountry(selectedCountry)
+                    status = "درخواست بروزرسانی شبکه‌های ${selectedCountry.name} ارسال شد"
                 }
             }
         }
@@ -1239,6 +1244,25 @@ private fun SafaScreen() {
             }
         }
 
+
+        if (showAbout) {
+            AlertDialog(
+                onDismissRequest = { showAbout = false },
+                title = { Text("درباره SAFA TV", color = Crystal) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("SAFA TV", color = Color.White, fontWeight = FontWeight.Black,
+                            style = MaterialTheme.typography.titleLarge)
+                        Text("پخش شبکه‌های تلویزیونی، افزودن فهرست M3U، دوبله زنده و ترجمه گفتار با کمک هوش مصنوعی.",
+                            color = Color.LightGray)
+                        Text("نسخه برنامه: SAFA TV", color = Blue)
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showAbout = false }) { Text("بستن") }
+                }
+            )
+        }
 
         if (showAi) {
             AlertDialog(
@@ -1438,7 +1462,7 @@ private fun SafaScreen() {
                     Column(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("صدای شبکه", color = Crystal)
+                        Text("صدای شبکه: ${(channelVolume * 100).toInt()}٪", color = Crystal)
 
                         Slider(
                             value = channelVolume,
@@ -1449,7 +1473,7 @@ private fun SafaScreen() {
                             valueRange = 0f..1f
                         )
 
-                        Text("صدای دوبله فارسی", color = Crystal)
+                        Text("صدای دوبله فارسی: ${(dubVolume * 100).toInt()}٪", color = Crystal)
 
                         Slider(
                             value = dubVolume,
@@ -1562,7 +1586,7 @@ private fun SafaScreen() {
 private fun NeonHeaderButton(label: String, glow: Color, onClick: () -> Unit) {
     Surface(onClick = onClick, shape = RoundedCornerShape(24.dp), color = Color(0xFF101331),
         border = androidx.compose.foundation.BorderStroke(1.8.dp, glow),
-        modifier = Modifier.shadow(15.dp, glow, RoundedCornerShape(24.dp))) {
+        modifier = Modifier.border(0.8.dp, glow, RoundedCornerShape(24.dp)).shadow(23.dp, RoundedCornerShape(24.dp), ambientColor = glow, spotColor = glow)) {
         Text(label, color = Color.White, fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
             style = MaterialTheme.typography.labelLarge)
@@ -1572,11 +1596,11 @@ private fun NeonHeaderButton(label: String, glow: Color, onClick: () -> Unit) {
 @Composable
 private fun NeonBottomTile(icon: String, label: String, glow: Color,
                            modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Card(modifier.fillMaxHeight().border(1.2.dp, glow, RoundedCornerShape(14.dp))
-        .shadow(24.dp, glow, RoundedCornerShape(14.dp)).clickable(onClick = onClick),
+    Card(modifier.fillMaxHeight().border(0.9.dp, glow, RoundedCornerShape(14.dp))
+        .shadow(29.dp, RoundedCornerShape(14.dp), ambientColor = glow, spotColor = glow).clickable(onClick = onClick),
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = Color(0xFF15265B)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 12.dp)) {
+        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)) {
         Column(Modifier.fillMaxSize().padding(2.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center) {
             Text(icon, color = glow, fontWeight = FontWeight.Black,
