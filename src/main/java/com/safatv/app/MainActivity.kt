@@ -812,7 +812,10 @@ private fun SafaScreen() {
         showAdult -> (adultCatalog + channels.filter { it.adult }).distinctBy { it.name }
         else -> channels.filter { !it.adult }
     }
-    val visibleChannels = baseChannels.filter { it.name.contains(search, ignoreCase = true) }
+    val visibleChannels = baseChannels.filterNot { channel ->
+        val metadata = "${channel.name} ${channel.group}"
+        metadata.contains("تلگرام", ignoreCase = true) || metadata.contains("telegram", ignoreCase = true)
+    }.filter { it.name.contains(search, ignoreCase = true) }
     val exoPlayer = player
 
     Box(
@@ -821,9 +824,9 @@ private fun SafaScreen() {
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        Color(0xFF08002B),
-                        Color(0xFF07143A),
-                        Color(0xFF02051B)
+                        Color(0xFF102B70),
+                        Color(0xFF10245A),
+                        Color(0xFF071638)
                     )
                 )
             )
@@ -834,9 +837,9 @@ private fun SafaScreen() {
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            Color(0xFF08051F),
-                            Color(0xFF10102F),
-                            Color(0xFF030817)
+                            Color(0xFF102B62),
+                            Color(0xFF101D4B),
+                            Color(0xFF07142F)
                         )
                     )
                 )
@@ -860,7 +863,7 @@ private fun SafaScreen() {
                         Column(Modifier.width(170.dp), verticalArrangement = Arrangement.Center) {
                             Text("SAFA TV", color = Color.White, fontWeight = FontWeight.Black,
                                 style = MaterialTheme.typography.headlineSmall)
-                            Text("WATCH  •  DUB  •  ENJOY", color = Blue, fontWeight = FontWeight.Bold,
+                            Text("✈ @Tnhabrayto", color = Color(0xFF25BFFF), fontWeight = FontWeight.Bold,
                                 style = MaterialTheme.typography.labelSmall)
                         }
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -891,7 +894,7 @@ private fun SafaScreen() {
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                             OutlinedTextField(
                                 value = search, onValueChange = { search = it },
-                                modifier = Modifier.width(190.dp).height(50.dp),
+                                modifier = Modifier.width(150.dp).height(46.dp),
                                 placeholder = { Text("جستجو...", style = MaterialTheme.typography.labelMedium) },
                                 singleLine = true, textStyle = MaterialTheme.typography.bodySmall,
                                 shape = RoundedCornerShape(24.dp),
@@ -900,7 +903,20 @@ private fun SafaScreen() {
                                     focusedTextColor = Color.White, unfocusedTextColor = Color.White
                                 )
                             )
-                            Spacer(Modifier.width(6.dp))
+                            Spacer(Modifier.width(5.dp))
+                            NeonHeaderButton(
+                                if (geminiConnected == true) "G ✓" else "G ○",
+                                if (geminiConnected == true) Color(0xFF39FF86) else Color(0xFF22DFFF)
+                            ) {
+                                if (aiApiKey.isBlank()) {
+                                    showAi = true
+                                    status = "ابتدا کلید Gemini را در تنظیمات وارد کنید"
+                                } else if (geminiConnected == true) {
+                                    geminiConnected = false
+                                    status = "نمایش اتصال Gemini خاموش شد"
+                                } else checkGemini()
+                            }
+                            Spacer(Modifier.width(4.dp))
                             NeonHeaderButton("❯", Color(0xFFFF263D)) { showChannelList = !showChannelList }
                         }
                     }
@@ -918,27 +934,13 @@ private fun SafaScreen() {
                     if (showChannelList) {
                         Card(
                             Modifier.width(238.dp).fillMaxHeight()
-                                .border(1.5.dp, Color(0xFFB52CFF), RoundedCornerShape(18.dp))
-                                .shadow(16.dp, RoundedCornerShape(18.dp)),
+                                .border(2.5.dp, Color(0xFFB52CFF), RoundedCornerShape(18.dp))
+                                .shadow(23.dp, Color(0xFF7B24FF), RoundedCornerShape(18.dp)),
                             shape = RoundedCornerShape(18.dp),
                             colors = CardDefaults.cardColors(containerColor = Color(0xF2070D27))
                         ) {
                             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                                 Column(Modifier.fillMaxSize().padding(8.dp)) {
-                                    OutlinedTextField(
-                                        value = search, onValueChange = { search = it },
-                                        modifier = Modifier.fillMaxWidth().height(50.dp),
-                                        singleLine = true,
-                                        placeholder = { Text("جستجوی کانال...", style = MaterialTheme.typography.labelMedium) },
-                                        textStyle = MaterialTheme.typography.bodySmall,
-                                        shape = RoundedCornerShape(22.dp),
-                                        colors = OutlinedTextFieldDefaults.colors(
-                                            focusedBorderColor = Color(0xFF24DFFF),
-                                            unfocusedBorderColor = Color(0xFF5143A8),
-                                            focusedTextColor = Color.White,
-                                            unfocusedTextColor = Color.White
-                                        )
-                                    )
                                     Text(
                                         if (loading) "در حال دریافت کانال‌ها..." else "${visibleChannels.size} کانال",
                                         color = Blue,
@@ -946,7 +948,7 @@ private fun SafaScreen() {
                                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 5.dp)
                                     )
                                     LazyColumn(
-                                        modifier = Modifier.fillMaxSize(),
+                                        modifier = Modifier.weight(1f).fillMaxWidth(),
                                         verticalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
                                         items(visibleChannels) { channel ->
@@ -992,6 +994,7 @@ private fun SafaScreen() {
                                             )
                                         }
                                     }
+
                                 }
                             }
                         }
@@ -999,11 +1002,11 @@ private fun SafaScreen() {
 
                     Card(
                         Modifier.weight(1f).fillMaxHeight()
-                            .border(2.dp, Color(0xFF16DFFF), RoundedCornerShape(20.dp))
-                            .shadow(18.dp, RoundedCornerShape(20.dp)),
+                            .border(3.dp, Color(0xFF20DFFF), RoundedCornerShape(20.dp))
+                            .shadow(26.dp, Color(0xFF13CFFF), RoundedCornerShape(20.dp)),
                         shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color.Black),
-                        elevation = CardDefaults.cardElevation(8.dp)
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF071B49)),
+                        elevation = CardDefaults.cardElevation(12.dp)
                     ) {
                         Box(Modifier.fillMaxSize()) {
                             if (selectedChannel != null && !fullscreen) {
@@ -1060,7 +1063,7 @@ private fun SafaScreen() {
             Spacer(Modifier.height(8.dp))
 
             // Compact neon controls; each action is connected to the existing feature.
-            Row(Modifier.fillMaxWidth().height(72.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(Modifier.fillMaxWidth().height(54.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 NeonBottomTile("⚙", "تنظیمات", Blue, Modifier.weight(1f)) { showSoundDialog = true }
                 NeonBottomTile("▣", "فایل M3U", Color(0xFFFF36F5), Modifier.weight(1f)) {
                     m3uFilePicker.launch(arrayOf("*/*"))
@@ -1081,7 +1084,16 @@ private fun SafaScreen() {
                     showAi = true
                     status = if (aiApiKey.isBlank()) "برای Gemini ابتدا کلید API را در تنظیمات وارد کنید" else "برای شروع دوبله، اتصال Gemini را آزمایش کنید"
                 }
-                NeonBottomTile("ⓘ", "درباره", Gold, Modifier.weight(1f)) { status = "SAFA TV · نسخه 1.3.1" }
+                NeonBottomTile("➤", "تلگرام", Color(0xFF25BFFF), Modifier.weight(1f)) {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://t.me/Tnhabrayto")))
+                    }.onFailure { status = "باز کردن تلگرام ممکن نشد: ${it.message ?: "خطا"}" }
+                }
+                NeonBottomTile("⟳", "آپدیت کانال", Color(0xFFFF36F5), Modifier.weight(1f)) {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://t.me/Tnhabrayto")))
+                    }.onFailure { status = "باز کردن کانال ممکن نشد: ${it.message ?: "خطا"}" }
+                }
             }
         }
 
@@ -1169,11 +1181,11 @@ private fun SafaScreen() {
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             listOf(
-                                "سینما اکران" to
+                                "تلگرام فیلم سیما ۱" to
                                     "https://t.me/s/Cinema_ekran",
-                                "سریال خارجی" to
+                                "تلگرام فیلم سیما ۲" to
                                     "https://t.me/s/Serieskhareji",
-                                "کانال سوم" to
+                                "تلگرام فیلم سیما ۳" to
                                     "https://t.me/+vPcQZoroefw5YzE8"
                             ).forEach { (label, link) ->
                                 TextButton(
@@ -1549,8 +1561,8 @@ private fun SafaScreen() {
 @Composable
 private fun NeonHeaderButton(label: String, glow: Color, onClick: () -> Unit) {
     Surface(onClick = onClick, shape = RoundedCornerShape(24.dp), color = Color(0xFF101331),
-        border = androidx.compose.foundation.BorderStroke(1.4.dp, glow),
-        modifier = Modifier.shadow(7.dp, RoundedCornerShape(24.dp))) {
+        border = androidx.compose.foundation.BorderStroke(1.8.dp, glow),
+        modifier = Modifier.shadow(15.dp, glow, RoundedCornerShape(24.dp))) {
         Text(label, color = Color.White, fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
             style = MaterialTheme.typography.labelLarge)
@@ -1560,17 +1572,17 @@ private fun NeonHeaderButton(label: String, glow: Color, onClick: () -> Unit) {
 @Composable
 private fun NeonBottomTile(icon: String, label: String, glow: Color,
                            modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Card(modifier.fillMaxHeight().border(1.5.dp, glow, RoundedCornerShape(20.dp))
-        .shadow(10.dp, RoundedCornerShape(20.dp)).clickable(onClick = onClick),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF10102D)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 5.dp)) {
-        Column(Modifier.fillMaxSize().padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally,
+    Card(modifier.fillMaxHeight().border(1.2.dp, glow, RoundedCornerShape(14.dp))
+        .shadow(24.dp, glow, RoundedCornerShape(14.dp)).clickable(onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF15265B)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 12.dp)) {
+        Column(Modifier.fillMaxSize().padding(2.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center) {
             Text(icon, color = glow, fontWeight = FontWeight.Black,
-                style = MaterialTheme.typography.headlineMedium)
+                style = MaterialTheme.typography.titleLarge)
             Text(label, color = Color.White, fontWeight = FontWeight.Bold,
-                style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                style = MaterialTheme.typography.labelSmall, maxLines = 1)
         }
     }
 }
