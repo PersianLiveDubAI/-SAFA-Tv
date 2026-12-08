@@ -802,7 +802,7 @@ private fun SafaScreen() {
             Card(
                 Modifier
                     .fillMaxWidth()
-                    .height(55.dp),
+                    .height(48.dp),
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(
                     containerColor = Color(0xE9091028)
@@ -832,9 +832,9 @@ private fun SafaScreen() {
                                     },
                                     label = {
                                         Text(
-                                            "${flagFor(country.code)} ${country.name}",
+                                            flagFor(country.code),
                                             maxLines = 1,
-                                            style = MaterialTheme.typography.labelSmall
+                                            style = MaterialTheme.typography.titleMedium
                                         )
                                     },
                                     colors = FilterChipDefaults.filterChipColors(
@@ -854,8 +854,8 @@ private fun SafaScreen() {
                                 value = search,
                                 onValueChange = { search = it },
                                 modifier = Modifier
-                                    .width(175.dp)
-                                    .height(43.dp),
+                                    .width(132.dp)
+                                    .height(36.dp),
                                 placeholder = {
                                     Text(
                                         "جستجوی کانال",
@@ -864,7 +864,7 @@ private fun SafaScreen() {
                                 },
                                 singleLine = true,
                                 textStyle = MaterialTheme.typography.labelSmall,
-                                shape = RoundedCornerShape(12.dp)
+                                shape = RoundedCornerShape(10.dp)
                             )
                         }
                     }
@@ -885,7 +885,7 @@ private fun SafaScreen() {
 
                     Card(
                         Modifier
-                            .weight(3.35f)
+                            .weight(4.15f)
                             .fillMaxHeight(),
                         shape = RoundedCornerShape(22.dp),
                         colors = CardDefaults.cardColors(
@@ -1026,7 +1026,7 @@ private fun SafaScreen() {
 
                     Card(
                         Modifier
-                            .weight(1.15f)
+                            .weight(1.0f)
                             .fillMaxHeight(),
                         shape = RoundedCornerShape(20.dp),
                         colors = CardDefaults.cardColors(
@@ -1037,19 +1037,15 @@ private fun SafaScreen() {
                         Column(
                             Modifier
                                 .fillMaxSize()
-                                .padding(9.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                .padding(7.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Row(
                                 Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    if (loading) {
-                                        "در حال دریافت..."
-                                    } else {
-                                        "${channels.size} شبکه"
-                                    },
+                                    if (loading) "دریافت..." else "${channels.size} شبکه",
                                     color = Gold,
                                     style = MaterialTheme.typography.labelMedium,
                                     modifier = Modifier.weight(1f)
@@ -1073,13 +1069,6 @@ private fun SafaScreen() {
                                     color = Color(0xFF9B42FF)
                                 )
                             }
-
-                            Text(
-                                status,
-                                color = Crystal,
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 2
-                            )
 
                             LazyColumn(
                                 Modifier
@@ -1291,7 +1280,7 @@ private fun SafaScreen() {
                             )
 
                             Text(
-                                "GLOBAL TELEVISION",
+                                "پخش زنده جهانی",
                                 color = Gold,
                                 style = MaterialTheme.typography.labelSmall
                             )
