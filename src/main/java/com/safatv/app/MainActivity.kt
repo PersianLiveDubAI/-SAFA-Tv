@@ -1,6 +1,7 @@
 package com.safatv.app
 
 import android.app.Activity
+import android.graphics.BitmapFactory
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -29,9 +30,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.Image
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -196,6 +197,11 @@ class MainActivity : ComponentActivity() {
 private fun SafaScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val previewBitmap = remember {
+        context.assets.open("safa_preview_bg.png").use { stream ->
+            BitmapFactory.decodeStream(stream).asImageBitmap()
+        }
+    }
 
     val secureAiPrefs = remember {
         val key = MasterKey.Builder(context)
@@ -786,9 +792,9 @@ private fun SafaScreen() {
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        Color(0xFF061A2B),
-                        Navy,
-                        Color(0xFF020A12)
+                        Color(0xFF08002B),
+                        Color(0xFF07143A),
+                        Color(0xFF02051B)
                     )
                 )
             )
@@ -823,10 +829,17 @@ private fun SafaScreen() {
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
-                            Text("▶  SAFA TV", color = Color.White, fontWeight = FontWeight.Black,
-                                style = MaterialTheme.typography.headlineMedium)
-                            Text("WATCH  •  DUB  •  ENJOY", color = Blue, fontWeight = FontWeight.Bold,
-                                style = MaterialTheme.typography.labelSmall)
+                            Row(verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                                Text("▶", color = Color(0xFF20D9FF), fontWeight = FontWeight.Black,
+                                    style = MaterialTheme.typography.displaySmall)
+                                Column {
+                                    Text("SAFA TV", color = Color.White, fontWeight = FontWeight.Black,
+                                        style = MaterialTheme.typography.headlineMedium)
+                                    Text("WATCH  •  DUB  •  ENJOY", color = Blue, fontWeight = FontWeight.Bold,
+                                        style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
                         }
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                             NeonHeaderButton("⌂  خانه", Color(0xFFB02CFF)) {
@@ -896,7 +909,7 @@ private fun SafaScreen() {
                             } else if (selectedChannel == null) {
                                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                     Image(
-                                        painter = painterResource(id = R.drawable.safa_preview_bg),
+                                        bitmap = previewBitmap,
                                         contentDescription = "پیش‌نمایش SAFA TV",
                                         modifier = Modifier.fillMaxSize(),
                                         contentScale = ContentScale.Crop
@@ -1199,7 +1212,7 @@ private fun SafaScreen() {
             Spacer(Modifier.height(9.dp))
 
             Row(
-                Modifier.fillMaxWidth().height(76.dp),
+                Modifier.fillMaxWidth().height(82.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 NeonBottomTile("▣", "دوبله", Color(0xFF9C22FF), Modifier.weight(1f)) {
