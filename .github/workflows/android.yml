@@ -36,7 +36,7 @@ jobs:
 
       - name: Sign release APK
         run: |
-          PASS='SafaTvRelease2026!'
+          PASS="$(openssl rand -hex 24)"
           keytool -genkeypair -v \
             -keystore safa-release.jks \
             -storepass "$PASS" \
