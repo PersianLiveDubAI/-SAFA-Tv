@@ -198,9 +198,10 @@ private fun SafaScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val previewBitmap = remember {
-        context.assets.open("safa_preview_bg.png").use { stream ->
-            BitmapFactory.decodeStream(stream).asImageBitmap()
-        }
+        BitmapFactory.decodeResource(
+            context.resources,
+            R.drawable.safa_preview_bg
+        ).asImageBitmap()
     }
 
     val secureAiPrefs = remember {
