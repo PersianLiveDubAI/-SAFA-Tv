@@ -894,7 +894,7 @@ private fun SafaScreen() {
                         elevation = CardDefaults.cardElevation(8.dp)
                     ) {
                         Box(Modifier.fillMaxSize()) {
-                            if (selectedChannel != null) {
+                            if (selectedChannel != null && !fullscreen) {
                                 AndroidView(
                                     factory = { ctx ->
                                         PlayerView(ctx).apply {
@@ -904,9 +904,19 @@ private fun SafaScreen() {
                                                 AspectRatioFrameLayout.RESIZE_MODE_FIT
                                         }
                                     },
-                                    modifier = Modifier.fillMaxSize()
+                                    modifier = Modifier.fillMaxSize(),
+                                    update = { view ->
+                                        if (view.player !== player) {
+                                            view.player = player
+                                        }
+                                        view.resizeMode =
+                                            AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                    },
+                                    onRelease = { view ->
+                                        view.player = null
+                                    }
                                 )
-                            } else {
+                            } else if (selectedChannel == null) {
                                 Box(
                                     Modifier
                                         .fillMaxSize()
@@ -1314,6 +1324,7 @@ private fun SafaScreen() {
             }
         }
 
+        // پنجره تمام‌صفحه؛ پلیر با پنجره اصلی مشترک نیست.
         if (selectedChannel != null && fullscreen) {
             Box(
                 Modifier
@@ -1329,7 +1340,18 @@ private fun SafaScreen() {
                                 AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                         }
                     },
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize(),
+                    update = { view ->
+                        if (view.player !== player) {
+                            view.player = player
+                        }
+                        view.resizeMode =
+                            AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                    },
+                    onRelease = { view ->
+                        // هنگام خروج، پلیر از PlayerView تمام‌صفحه جدا می‌شود.
+                        view.player = null
+                    }
                 )
 
                 Row(
@@ -1404,7 +1426,6 @@ private fun SafaScreen() {
                             }
                         }
 
-                        // AndroidView اصلاح شده است.
                         AndroidView(
                             factory = { ctx ->
                                 WebView(ctx).apply {
