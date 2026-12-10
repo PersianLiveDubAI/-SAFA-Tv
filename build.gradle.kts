@@ -13,8 +13,8 @@ android {
         applicationId = "com.safatv.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.3.2"
+        versionCode = 10
+        versionName = "1.4.0"
     }
 
     buildTypes {
@@ -67,6 +67,7 @@ dependencies {
 
     // Android Core
     implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.documentfile:documentfile:1.0.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
 
     // Coroutines

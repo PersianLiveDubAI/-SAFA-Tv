@@ -1,223 +1,44 @@
-const cors = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization"
-};
+# SAFA TV 1.4.0 — Crystal Turquoise
 
-function json(data, status = 200) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      ...cors,
-      "Content-Type": "application/json; charset=utf-8"
-    }
-  });
-}
+Android IPTV player built with Kotlin, Jetpack Compose and AndroidX Media3.
 
-function toBase64(bytes) {
-  let binary = "";
-  const chunkSize = 8192;
+## Playlist input
 
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode(
-      ...bytes.subarray(i, i + chunkSize)
-    );
-  }
+- M3U/M3U8 URL
+- M3U/M3U8 file selected with Android Storage Access Framework
+- Folder containing M3U/M3U8/TXT playlist files
 
-  return btoa(binary);
-}
+No channel catalogue or country playlist is loaded automatically. The Cloudflare Worker has no `/channels` route.
 
-async function translate(data) {
-  const { text, provider, api_key } = data;
+## Gemini backend
 
-  if (!text || !api_key) {
-    return json({ error: "text and api_key are required" }, 400);
-  }
+All app-side Gemini requests use the configured Cloudflare Worker. The Android app does not store or send a Gemini API key.
 
-  const prompt =
-    "Translate the following speech into fluent Persian. " +
-    "Return only the translation:\n\n" + text;
+Required Worker secret:
 
-  if (provider === "gemini") {
-    const response = await fetch(
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=" +
-        encodeURIComponent(api_key),
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{
-            parts: [{ text: prompt }]
-          }]
-        })
-      }
-    );
+```bash
+npx wrangler secret put GEMINI_API_KEY
+npx wrangler deploy
+```
 
-    const result = await response.json();
+Check `WORKER_URL` in `src/main/java/com/safatv/app/MainActivity.kt` and update it if the deployment URL differs.
 
-    if (!response.ok) {
-      return json({ error: result.error?.message || "Gemini error" }, 502);
-    }
+Endpoints used by the app:
 
-    return json({
-      translation:
-        result.candidates?.[0]?.content?.parts?.[0]?.text || ""
-    });
-  }
+- `POST /health` — performs a real text-generation test against Gemini
+- `POST /generate` — text response
+- `POST /translate` — Persian translation
+- `POST /speech` — text-to-speech
+- `POST /dub` — audio transcription/translation plus synthesized speech
 
-  const response = await fetch(
-    "https://api.openai.com/v1/chat/completions",
-    {
-      method: "POST",
-      headers: {
-        "Authorization": "Bearer " + api_key,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        model: "gpt-4o-mini",
-        messages: [{ role: "user", content: prompt }]
-      })
-    }
-  );
+`GET /health` only reports Worker availability; the app uses `POST /health` for the actual Gemini connection indicator.
 
-  const result = await response.json();
+## Build
 
-  if (!response.ok) {
-    return json({ error: result.error?.message || "OpenAI error" }, 502);
-  }
+Open the project in Android Studio or run:
 
-  return json({
-    translation: result.choices?.[0]?.message?.content || ""
-  });
-}
+```bash
+gradle test assembleDebug
+```
 
-async function speech(data) {
-  const { text, api_key } = data;
-
-  if (!text || !api_key) {
-    return json({ error: "text and api_key are required" }, 400);
-  }
-
-  const response = await fetch(
-    "https://api.openai.com/v1/audio/speech",
-    {
-      method: "POST",
-      headers: {
-        "Authorization": "Bearer " + api_key,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        model: "tts-1",
-        voice: "nova",
-        input: text,
-        response_format: "mp3"
-      })
-    }
-  );
-
-  if (!response.ok) {
-    return json({ error: await response.text() }, 502);
-  }
-
-  const audio = await response.arrayBuffer();
-
-  return json({
-    audio_base64: toBase64(new Uint8Array(audio))
-  });
-}
-
-async function transcribe(data) {
-  const { audio_base64, api_key, language = "fa" } = data;
-
-  if (!audio_base64 || !api_key) {
-    return json({
-      error: "audio_base64 and api_key are required"
-    }, 400);
-  }
-
-  const binary = atob(audio_base64);
-  const bytes = new Uint8Array(binary.length);
-
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-
-  const form = new FormData();
-
-  form.append(
-    "file",
-    new Blob([bytes], { type: "audio/mpeg" }),
-    "audio.mp3"
-  );
-
-  form.append("model", "whisper-1");
-  form.append("language", language);
-
-  const response = await fetch(
-    "https://api.openai.com/v1/audio/transcriptions",
-    {
-      method: "POST",
-      headers: {
-        "Authorization": "Bearer " + api_key
-      },
-      body: form
-    }
-  );
-
-  const result = await response.json();
-
-  if (!response.ok) {
-    return json({ error: result.error?.message || "Transcription error" }, 502);
-  }
-
-  return json({
-    text: result.text || "",
-    transcription: result.text || ""
-  });
-}
-
-export default {
-  async fetch(request) {
-    if (request.method === "OPTIONS") {
-      return new Response(null, { headers: cors });
-    }
-
-    const url = new URL(request.url);
-
-    try {
-      if (request.method === "GET" && url.pathname === "/") {
-        return json({
-          name: "SAFA TV Backend",
-          status: "online"
-        });
-      }
-
-      if (request.method === "GET" && url.pathname === "/health") {
-        return json({ status: "ok" });
-      }
-
-      if (request.method !== "POST") {
-        return json({ error: "Method not allowed" }, 405);
-      }
-
-      const data = await request.json();
-
-      if (url.pathname === "/translate") {
-        return await translate(data);
-      }
-
-      if (url.pathname === "/speech") {
-        return await speech(data);
-      }
-
-      if (url.pathname === "/transcribe") {
-        return await transcribe(data);
-      }
-
-      return json({ error: "Not found" }, 404);
-
-    } catch (error) {
-      return json({ error: error.message || "Internal error" }, 500);
-    }
-  }
-};
+The GitHub Actions workflow also checks Worker JavaScript syntax and builds the debug APK.

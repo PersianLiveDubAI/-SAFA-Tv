@@ -1,0 +1,21 @@
+راهنمای انتشار بک‌اند SAFA TV 1.4.0
+
+۱) پوشه اصلی پروژه را باز کنید.
+۲) در Cloudflare Workers، فایل worker.js را جایگزین کد Worker فعلی کنید.
+۳) مقدار Secret با نام GEMINI_API_KEY را در تنظیمات Worker قرار دهید؛ کلید را داخل برنامه اندروید یا فایل Kotlin ننویسید.
+۴) اگر از Wrangler استفاده می‌کنید:
+   npx wrangler secret put GEMINI_API_KEY
+   npx wrangler deploy
+۵) آدرس Worker در MainActivity.kt به این مقدار تنظیم شده است:
+   https://safa-tv.reza1400sho1400.workers.dev
+   اگر آدرس Worker شما متفاوت است، مقدار WORKER_URL را تغییر دهید.
+۶) پس از انتشار، این آدرس باید وضعیت آنلاین را برگرداند:
+   GET https://YOUR-WORKER/health
+۷) تست واقعی Gemini از داخل برنامه با POST /health انجام می‌شود؛ این تست یک درخواست واقعی به مدل می‌فرستد.
+
+نکته: در این نسخه برنامه هیچ کلید API از کاربر نمی‌گیرد. تمام درخواست‌های تولید متن، ترجمه، گفتار و دوبله از Worker عبور می‌کنند و کلید فقط در Secret سرور می‌ماند.
+
+ساخت APK:
+   ./gradlew assembleDebug
+
+در این محیط Gradle/Android SDK در دسترس نبود؛ بنابراین APK نهایی کامپایل و روی دستگاه آزمایش نشده است.
