@@ -1,11 +1,11 @@
-const VERSION = "4.9.0";
+const VERSION = "5.0.0";
 const TEXT_MODEL = "gemini-3.8-flash";
 const SPEECH_MODEL = "gemini-3.8-flash-tts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization, x-gemini-api-key",
 };
 
 function json(data, status = 200, extra = {}) {
@@ -162,7 +162,8 @@ export default {
 
     try {
       const body = await readBody(request);
-      const key = typeof env.GEMINI_API_KEY === "string" ? env.GEMINI_API_KEY.trim() : "";
+      const headerKey = request.headers.get("x-gemini-api-key") || "";
+      const key = headerKey.trim() || (typeof env.GEMINI_API_KEY === "string" ? env.GEMINI_API_KEY.trim() : "");
       if (!key) throw new GeminiError("Secret با نام GEMINI_API_KEY در تنظیمات Worker ثبت نشده است.", 500);
 
       if (path === "/health") {
