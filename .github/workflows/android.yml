@@ -1,9 +1,16 @@
-name: Build SAFA TV Release APK
+name: Build SAFA TV APK
 
 on:
   workflow_dispatch:
   push:
     branches: [ main, master ]
+    paths:
+      - 'src/**'
+      - 'worker.js'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle.properties'
+      - '.github/workflows/android.yml'
 
 permissions:
   contents: read
@@ -11,7 +18,6 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
       - uses: actions/checkout@v4
 
@@ -28,41 +34,18 @@ jobs:
 
       - name: Install Android SDK packages
         run: |
-          yes | sdkmanager --licenses
+          yes | sdkmanager --licenses >/dev/null
           sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
 
-      - name: Build release APK
-        run: gradle --no-daemon assembleRelease
+      - name: Check Worker JavaScript syntax
+        run: node --check worker.js
 
-      - name: Sign release APK
-        run: |
-          PASS="$(openssl rand -hex 24)"
-          keytool -genkeypair -v \
-            -keystore safa-release.jks \
-            -storepass "$PASS" \
-            -keypass "$PASS" \
-            -alias safa \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -dname 'CN=SAFA TV, OU=Android, O=SAFA, L=NA, S=NA, C=US'
-
-          APK=$(find build/outputs/apk/release -name '*-unsigned.apk' | head -n 1)
-          test -n "$APK"
-
-          "$ANDROID_HOME/build-tools/35.0.0/zipalign" \
-            -f -p 4 "$APK" app-release-aligned.apk
-
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign \
-            --ks safa-release.jks \
-            --ks-pass pass:"$PASS" \
-            --key-pass pass:"$PASS" \
-            --out SAFA-TV-Release.apk app-release-aligned.apk
-
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify SAFA-TV-Release.apk
+      - name: Run unit tests and build installable APK
+        run: gradle --no-daemon test assembleDebug
 
       - uses: actions/upload-artifact@v4
         with:
-          name: SAFA-TV-Release-APK
-          path: SAFA-TV-Release.apk
+          name: SAFA-TV-APK
+          path: build/outputs/apk/debug/*.apk
+          if-no-files-found: error
           retention-days: 30
