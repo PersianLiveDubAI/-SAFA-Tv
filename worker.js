@@ -1,4 +1,4 @@
-const VERSION = "5.0.0";
+const VERSION = "5.1.0";
 const TEXT_MODEL = "gemini-3.8-flash";
 const SPEECH_MODEL = "gemini-3.8-flash-tts";
 
@@ -175,9 +175,12 @@ export default {
       if (path === "/speech") return json({ success: true, ...await speechText(body.text, key, body.voice), provider: "gemini", version: VERSION });
       if (path === "/transcribe") return json({ success: true, original_text: await transcribeAudio(body.audio_base64, body.mime_type, key), version: VERSION });
       if (path === "/dub") {
-        const translated = await translateAudio(body.audio_base64, body.mime_type, key);
+        // Pipeline: recognize the original network audio, translate the recognized
+        // speech into Persian, then synthesize Persian speech for live dubbing.
+        const original = await transcribeAudio(body.audio_base64, body.mime_type, key);
+        const translated = await translateText(original, key);
         const audio = await speechText(translated, key, body.voice);
-        return json({ success: true, original_text: "", translated_text: translated, ...audio, provider: "gemini", version: VERSION });
+        return json({ success: true, original_text: original, translated_text: translated, ...audio, provider: "gemini", version: VERSION });
       }
       return json({ success: false, error: "مسیر پیدا نشد." }, 404);
     } catch (error) {
