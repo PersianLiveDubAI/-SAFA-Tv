@@ -204,6 +204,10 @@ private fun SafaScreen() {
         ).asImageBitmap()
     }
 
+    val appPrefs = remember {
+        context.getSharedPreferences("safa_tv_preferences", Context.MODE_PRIVATE)
+    }
+
     val secureAiPrefs = remember {
         val key = MasterKey.Builder(context)
             .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
@@ -224,6 +228,7 @@ private fun SafaScreen() {
     var search by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("به SAFA TV خوش آمدید") }
     var loading by remember { mutableStateOf(false) }
+    var countryLoadToken by remember { mutableIntStateOf(0) }
 
     var showAi by remember { mutableStateOf(false) }
     var showChannelList by remember { mutableStateOf(true) }
@@ -235,7 +240,9 @@ private fun SafaScreen() {
         mutableStateOf("https://t.me/s/Cinema_ekran")
     }
     var showAdult by remember { mutableStateOf(false) }
-    var favoriteChannels by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var favoriteChannels by remember {
+        mutableStateOf(appPrefs.getStringSet("favorite_channels", emptySet()).orEmpty().toSet())
+    }
     var showFavorites by remember { mutableStateOf(false) }
     var showRecent by remember { mutableStateOf(false) }
     var recentChannels by remember { mutableStateOf<List<TVChannel>>(emptyList()) }
@@ -261,6 +268,12 @@ private fun SafaScreen() {
     var ttsLanguageReady by remember { mutableStateOf(false) }
 
     val currentChannelVolume by rememberUpdatedState(channelVolume)
+
+    LaunchedEffect(favoriteChannels) {
+        appPrefs.edit()
+            .putStringSet("favorite_channels", favoriteChannels.toSet())
+            .apply()
+    }
 
     val audioCapture = remember { PcmCaptureBuffer() }
 
@@ -318,9 +331,7 @@ private fun SafaScreen() {
 
         val voiceListener = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_ENDED ||
-                    state == Player.STATE_IDLE
-                ) {
+                if (state == Player.STATE_ENDED) {
                     player.volume = currentChannelVolume
                 }
             }
@@ -388,22 +399,18 @@ private fun SafaScreen() {
 
     BackHandler(
         enabled = selectedChannel != null ||
-            showAi ||
-            showChannelList ||
-            showPlaylist ||
-            showTelegram ||
-            showAbout ||
-            showSoundDialog
+            showAi || showChannelList || showPlaylist || showTelegram ||
+            showAbout || showSoundDialog
     ) {
         when {
             fullscreen -> setFullscreen(false)
-            showChannelList -> showChannelList = false
             showAi -> showAi = false
-            selectedChannel != null -> closePlayer()
             showPlaylist -> showPlaylist = false
             showTelegram -> showTelegram = false
             showAbout -> showAbout = false
             showSoundDialog -> showSoundDialog = false
+            selectedChannel != null -> closePlayer()
+            showChannelList -> showChannelList = false
         }
     }
 
@@ -504,6 +511,7 @@ private fun SafaScreen() {
     fun loadCountry(country: Country) {
         selectedCountry = country
         showAdult = false
+        val requestToken = ++countryLoadToken
         loading = true
         status = "در حال دریافت فهرست ${country.name}..."
 
@@ -523,6 +531,7 @@ private fun SafaScreen() {
                 }
             }
 
+            if (requestToken != countryLoadToken) return@launch
             channels = result
             loading = false
 
@@ -535,10 +544,8 @@ private fun SafaScreen() {
     }
 
     fun addCustomPlaylist(url: String, adult: Boolean = false) {
-        if (!url.startsWith("http://") &&
-            !url.startsWith("https://")
-        ) {
-            status = "آدرس باید با http یا https شروع شود"
+        if (!isSafeHttpsUrl(url)) {
+            status = "برای امنیت، آدرس فهرست باید HTTPS معتبر باشد"
             return
         }
 
@@ -733,7 +740,7 @@ private fun SafaScreen() {
                     delay(1200)
 
                     val chunk =
-                        audioCapture.takeWavIfReady(45) ?: continue
+                        audioCapture.takeWavIfReady(6) ?: continue
 
                     try {
                         status =
@@ -922,6 +929,16 @@ private fun SafaScreen() {
                                 } else checkGemini()
                             }
                             Spacer(Modifier.width(4.dp))
+                            NeonHeaderButton("★", Gold) {
+                                showFavorites = !showFavorites
+                                showRecent = false
+                                showAdult = false
+                            }
+                            NeonHeaderButton("↶", Blue) {
+                                showRecent = !showRecent
+                                showFavorites = false
+                                showAdult = false
+                            }
                             NeonHeaderButton("❯", Color(0xFFFF263D)) { showChannelList = !showChannelList }
                         }
                     }
@@ -947,7 +964,13 @@ private fun SafaScreen() {
                             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                                 Column(Modifier.fillMaxSize().padding(8.dp)) {
                                     Text(
-                                        if (loading) "در حال دریافت کانال‌ها..." else "${visibleChannels.size} کانال",
+                                        when {
+                                            loading -> "در حال دریافت کانال‌ها..."
+                                            showFavorites -> "★ علاقه‌مندی‌ها · ${visibleChannels.size}"
+                                            showRecent -> "↶ آخرین پخش‌ها · ${visibleChannels.size}"
+                                            showAdult -> "فهرست ویژه · ${visibleChannels.size}"
+                                            else -> "${visibleChannels.size} کانال"
+                                        },
                                         color = Blue,
                                         style = MaterialTheme.typography.labelSmall,
                                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 5.dp)
@@ -1210,6 +1233,9 @@ private fun SafaScreen() {
                                     settings.javaScriptEnabled = true
                                     settings.domStorageEnabled = true
                                     settings.loadsImagesAutomatically = true
+                                    settings.allowFileAccess = false
+                                    settings.allowContentAccess = false
+                                    settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
                                     settings.useWideViewPort = true
                                     settings.loadWithOverviewMode = true
                                     settings.javaScriptCanOpenWindowsAutomatically =
@@ -1225,6 +1251,14 @@ private fun SafaScreen() {
                                 if (view.url != telegramUrl) {
                                     view.loadUrl(telegramUrl)
                                 }
+                            },
+                            onRelease = { view ->
+                                view.stopLoading()
+                                view.webChromeClient = null
+                                view.webViewClient = WebViewClient()
+                                view.loadUrl("about:blank")
+                                view.removeAllViews()
+                                view.destroy()
                             }
                         )
 
@@ -1623,6 +1657,16 @@ private fun flagFor(code: String): String {
     }.joinToString("")
 }
 
+private fun isSafeHttpsUrl(raw: String): Boolean {
+    return try {
+        val parsed = URL(raw.trim())
+        parsed.protocol.equals("https", ignoreCase = true) &&
+            parsed.host.isNotBlank() && parsed.userInfo == null
+    } catch (_: Exception) {
+        false
+    }
+}
+
 private fun parseM3uText(content: String): List<TVChannel> {
     val output = mutableListOf<TVChannel>()
     var name = ""
@@ -1636,7 +1680,7 @@ private fun parseM3uText(content: String): List<TVChannel> {
                 logo = Regex("""tvg-logo="([^"]*)"""").find(line)?.groupValues?.getOrNull(1).orEmpty()
                 name = line.substringAfterLast(",", "شبکه بدون نام").trim()
             }
-            line.startsWith("http://", true) || line.startsWith("https://", true) -> {
+            isSafeHttpsUrl(line) -> {
                 output += TVChannel(name.ifBlank { "شبکه" }, line, group, logoUrl = logo)
                 name = ""; group = ""; logo = ""
             }
@@ -1649,6 +1693,8 @@ private suspend fun downloadM3u(
     address: String
 ): List<TVChannel> = withContext(Dispatchers.IO) {
 
+    require(isSafeHttpsUrl(address)) { "آدرس فهرست باید HTTPS معتبر باشد" }
+
     val connection =
         (URL(address).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15000
@@ -1658,6 +1704,13 @@ private suspend fun downloadM3u(
         }
 
     try {
+        connection.connect()
+        require(connection.url.protocol.equals("https", ignoreCase = true)) {
+            "تغییرمسیر ناامن HTTP مجاز نیست"
+        }
+        require(connection.responseCode in 200..299) {
+            "دریافت فهرست ناموفق بود: HTTP ${connection.responseCode}"
+        }
         connection.inputStream
             .bufferedReader(Charsets.UTF_8)
             .use { reader ->
@@ -1696,8 +1749,7 @@ private suspend fun downloadM3u(
                         trimmed.isNotBlank() &&
                             !trimmed.startsWith("#") &&
                             (
-                                trimmed.startsWith("http://") ||
-                                    trimmed.startsWith("https://")
+                                isSafeHttpsUrl(trimmed)
                                 ) -> {
 
                             if (name.isBlank()) {
@@ -1904,7 +1956,7 @@ private class CaptureAudioProcessor(
         return inputAudioFormat
     }
 
-    override fun queueInput(inputBuffer: ByteBuffer) {
+    override fun onQueueInput(inputBuffer: ByteBuffer) {
         val size = inputBuffer.remaining()
         if (size <= 0) return
 
@@ -2061,7 +2113,7 @@ private fun callGeminiDirect(
     }
 
     val endpoint =
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent"
 
     val connection =
         (URL(endpoint).openConnection() as HttpURLConnection).apply {
