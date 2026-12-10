@@ -139,6 +139,10 @@ private fun SafaScreen() {
     var showChannelList by remember { mutableStateOf(true) }
     var showPlaylist by remember { mutableStateOf(false) }
     var showSoundDialog by remember { mutableStateOf(false) }
+    var showToolsDialog by remember { mutableStateOf(false) }
+    var showGeminiKeyDialog by remember { mutableStateOf(false) }
+    // کلید فقط تا زمان بسته‌شدن برنامه در حافظه می‌ماند و روی دیسک ذخیره نمی‌شود.
+    var geminiApiKey by remember { mutableStateOf("") }
     var favoriteChannels by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     var playlistUrl by remember { mutableStateOf("") }
@@ -360,7 +364,7 @@ private fun SafaScreen() {
         status = "در حال آزمایش اتصال واقعی Gemini..."
         scope.launch {
             try {
-                val answer = withContext(Dispatchers.IO) { callWorkerText("/health", "") }
+                val answer = withContext(Dispatchers.IO) { callWorkerText("/health", "", geminiApiKey) }
                 geminiConnected = answer.isNotBlank()
                 status = if (geminiConnected == true) "اتصال واقعی Gemini از طریق سرور برقرار است" else "پاسخ آزمایشی Gemini خالی است"
             } catch (e: Exception) {
@@ -439,7 +443,7 @@ private fun SafaScreen() {
         aiOutput = ""
         scope.launch {
             try {
-                aiOutput = withContext(Dispatchers.IO) { callWorkerText("/generate", aiInput) }
+                aiOutput = withContext(Dispatchers.IO) { callWorkerText("/generate", aiInput, geminiApiKey) }
                 geminiConnected = true
                 status = "پاسخ از Gemini دریافت شد"
             } catch (e: Exception) {
@@ -455,7 +459,7 @@ private fun SafaScreen() {
         aiBusy = true
         scope.launch {
             try {
-                aiOutput = withContext(Dispatchers.IO) { callWorkerText("/translate", aiInput) }
+                aiOutput = withContext(Dispatchers.IO) { callWorkerText("/translate", aiInput, geminiApiKey) }
                 geminiConnected = true
                 status = "ترجمه فارسی با Gemini انجام شد"
             } catch (e: Exception) {
@@ -477,7 +481,7 @@ private fun SafaScreen() {
         scope.launch {
             try {
                 val audio = withContext(Dispatchers.IO) {
-                    callWorkerSpeech(aiOutput, dubVoice)
+                    callWorkerSpeech(aiOutput, dubVoice, geminiApiKey)
                 }
 
                 val file = java.io.File(
@@ -529,7 +533,8 @@ private fun SafaScreen() {
     LaunchedEffect(
         selectedChannel?.url,
         liveDubEnabled,
-        dubVoice
+        dubVoice,
+        geminiApiKey
     ) {
         val active = selectedChannel
 
@@ -553,7 +558,7 @@ private fun SafaScreen() {
                             "در حال ترجمه و دوبله فارسی: ${active.name}"
 
                         val result = withContext(Dispatchers.IO) {
-                            callWorkerDub(chunk, dubVoice)
+                            callWorkerDub(chunk, dubVoice, geminiApiKey)
                         }
 
                         if (result.translatedText.isNotBlank()) {
@@ -652,44 +657,10 @@ private fun SafaScreen() {
                         )
                     )
                 )
-                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .padding(horizontal = 8.dp, vertical = 6.dp)
         ) {
 
-            // Crystal glass header: compact search + live Gemini antenna indicator.
-            Card(
-                Modifier.fillMaxWidth().height(62.dp)
-                    .border(1.dp, Gold.copy(alpha = 0.85f), RoundedCornerShape(20.dp))
-                    .shadow(24.dp, RoundedCornerShape(20.dp), ambientColor = Blue, spotColor = Blue),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xCC062635))
-            ) {
-                Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
-                        Text("SAFA TV", color = Color.White, fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleLarge)
-                        Text("CRYSTAL · TURQUOISE EDITION", color = Gold, style = MaterialTheme.typography.labelSmall)
-                    }
-                    OutlinedTextField(
-                        value = search, onValueChange = { search = it },
-                        modifier = Modifier.width(160.dp).height(48.dp),
-                        placeholder = { Text("جستجو", style = MaterialTheme.typography.labelSmall) },
-                        leadingIcon = { Text("⌕", color = Blue) }, singleLine = true,
-                        textStyle = MaterialTheme.typography.bodySmall,
-                        shape = RoundedCornerShape(24.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Gold, unfocusedBorderColor = Blue.copy(alpha = .7f),
-                            focusedTextColor = Color.White, unfocusedTextColor = Color.White,
-                            cursorColor = Gold
-                        )
-                    )
-                    GeminiAntenna(connected = geminiConnected == true, checking = aiBusy, onClick = { checkGemini() })
-                    NeonHeaderButton("🔊", Gold) { showSoundDialog = true }
-                    NeonHeaderButton("＋", Blue) { showPlaylist = true }
-                }
-            }
-
-            Spacer(Modifier.height(8.dp))
-
+            // نوار آیکون بالایی حذف شد تا فضای پخش بزرگ‌تر شود.
             // Main stage: channel list is permanently docked on the LEFT; player stays on the RIGHT.
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Row(
@@ -702,7 +673,7 @@ private fun SafaScreen() {
                                 .border(1.4.dp, Gold, RoundedCornerShape(18.dp))
                                 .shadow(30.dp, RoundedCornerShape(18.dp), ambientColor = Blue, spotColor = Blue),
                             shape = RoundedCornerShape(18.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color(0xF2070D27))
+                            colors = CardDefaults.cardColors(containerColor = Color(0xB820718A))
                         ) {
                             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                                 Column(Modifier.fillMaxSize().padding(8.dp)) {
@@ -725,7 +696,7 @@ private fun SafaScreen() {
                                                         status = "برای پخش ${channel.name} لینک پخش معتبر لازم است."
                                                     }
                                                 },
-                                                color = if (selectedChannel?.url == channel.url && channel.url.isNotBlank()) Color(0xFF0D6670) else Color(0xFF0A2A39),
+                                                color = if (selectedChannel?.url == channel.url && channel.url.isNotBlank()) Color(0xDD13AEBB) else Color(0xAA087E98),
                                                 shape = RoundedCornerShape(10.dp),
                                                 border = androidx.compose.foundation.BorderStroke(
                                                     0.8.dp,
@@ -774,7 +745,7 @@ private fun SafaScreen() {
                             .border(1.6.dp, Color(0xFF70F2FF), RoundedCornerShape(20.dp))
                             .shadow(31.dp, RoundedCornerShape(20.dp), ambientColor = Color(0xFF13CFFF), spotColor = Gold),
                         shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFF062A3A)),
+                        colors = CardDefaults.cardColors(containerColor = Color(0x9927C8D8)),
                         elevation = CardDefaults.cardElevation(12.dp)
                     ) {
                         Box(Modifier.fillMaxSize()) {
@@ -829,24 +800,73 @@ private fun SafaScreen() {
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
+            // نوار آیکون پایینی حذف شد؛ ابزارها از دکمه شناور در دسترس‌اند.
 
-            // Only playlist import and essential playback/AI controls.
-            Row(Modifier.fillMaxWidth().height(56.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                NeonBottomTile("📄", "فایل M3U", Blue, Modifier.weight(1f)) { m3uFilePicker.launch(arrayOf("*/*")) }
-                NeonBottomTile("📁", "پوشه فایل", Gold, Modifier.weight(1f)) { folderPicker.launch(null) }
-                NeonBottomTile("＋", "افزودن لینک", Color(0xFF72F5C5), Modifier.weight(1f)) { showPlaylist = true }
-                NeonBottomTile("🔊", "صدا", Gold, Modifier.weight(0.8f)) { showSoundDialog = true }
-                NeonBottomTile("文", "ترجمه", Blue, Modifier.weight(0.9f)) { showAi = true }
-                NeonBottomTile("◉", if (liveDubEnabled) "دوبله روشن" else "دوبله خاموش", Color(0xFFFFA95E), Modifier.weight(1f)) {
-                    liveDubEnabled = !liveDubEnabled
-                    status = if (liveDubEnabled) "دوبله زنده فعال شد" else "دوبله زنده غیرفعال شد"
-                }
-                NeonBottomTile("G", "اتصال Gemini", if (geminiConnected == true) Color(0xFF57F59A) else Blue, Modifier.weight(1f)) { checkGemini() }
+        }
+
+        if (!fullscreen) {
+            Surface(
+                onClick = { showToolsDialog = true },
+                color = Color(0xCC075B78),
+                shape = RoundedCornerShape(18.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF8AF7FF)),
+                modifier = Modifier.align(Alignment.TopEnd).padding(12.dp)
+                    .shadow(12.dp, RoundedCornerShape(18.dp))
+            ) {
+                Text("☰ ابزارها", color = Color.White, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp))
             }
-            Text(status, color = Crystal.copy(alpha = .82f), style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier.fillMaxWidth().padding(top = 3.dp), maxLines = 1)
+        }
 
+        if (showToolsDialog) {
+            AlertDialog(
+                onDismissRequest = { showToolsDialog = false },
+                title = { Text("ابزارهای SAFA TV") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { m3uFilePicker.launch(arrayOf("*/*")); showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("📄 انتخاب فایل M3U") }
+                        OutlinedButton(onClick = { folderPicker.launch(null); showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("📁 انتخاب پوشه فایل") }
+                        OutlinedButton(onClick = { showPlaylist = true; showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("＋ افزودن لینک M3U") }
+                        OutlinedButton(onClick = { showSoundDialog = true; showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("🔊 تنظیمات صدا و دوبله") }
+                        OutlinedButton(onClick = { showAi = true; showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("文 ترجمه و گفتار") }
+                        OutlinedButton(onClick = { showGeminiKeyDialog = true; showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("🔑 افزودن کد Gemini") }
+                        Button(onClick = { showToolsDialog = false; checkGemini() }, modifier = Modifier.fillMaxWidth(), enabled = !aiBusy) { Text("آزمایش اتصال Gemini") }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showToolsDialog = false }) { Text("بستن") } }
+            )
+        }
+
+        if (showGeminiKeyDialog) {
+            AlertDialog(
+                onDismissRequest = { showGeminiKeyDialog = false },
+                title = { Text("افزودن کلید Gemini") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = geminiApiKey,
+                            onValueChange = { geminiApiKey = it.trim() },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Gemini API Key") },
+                            placeholder = { Text("کلید API را وارد کنید") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation()
+                        )
+                        Text("کلید فقط در حافظه همین نشست برنامه نگه‌داری می‌شود و پس از بستن برنامه پاک می‌شود. در صورت تنظیم GEMINI_API_KEY روی Worker، این فیلد اختیاری است.",
+                            color = Color(0xFFB9F8FF), style = MaterialTheme.typography.bodySmall)
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showGeminiKeyDialog = false
+                        geminiConnected = null
+                        status = if (geminiApiKey.isBlank()) "کلید اختصاصی پاک شد؛ از کلید Worker استفاده می‌شود" else "کلید Gemini برای این نشست تنظیم شد"
+                    }) { Text("اعمال کلید") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { geminiApiKey = ""; showGeminiKeyDialog = false; status = "کلید اختصاصی پاک شد" }) { Text("پاک کردن") }
+                }
+            )
         }
 
         // پنجره تمام‌صفحه؛ پلیر با پنجره اصلی مشترک نیست.
@@ -1305,7 +1325,8 @@ private class WorkerHttpException(
 
 private fun callWorkerDub(
     wavBytes: ByteArray,
-    voice: String
+    voice: String,
+    apiKey: String = ""
 ): LiveDubResult {
 
     val connection =
@@ -1318,6 +1339,7 @@ private fun callWorkerDub(
                 "Content-Type",
                 "application/json; charset=UTF-8"
             )
+            if (apiKey.isNotBlank()) setRequestProperty("x-gemini-api-key", apiKey)
         }
 
     try {
@@ -1541,7 +1563,8 @@ private fun ensureWav(
 
 private fun callWorkerSpeech(
     input: String,
-    voice: String = "Kore"
+    voice: String = "Kore",
+    apiKey: String = ""
 ): ByteArray {
 
     val connection =
@@ -1554,6 +1577,7 @@ private fun callWorkerSpeech(
                 "Content-Type",
                 "application/json; charset=UTF-8"
             )
+            if (apiKey.isNotBlank()) setRequestProperty("x-gemini-api-key", apiKey)
         }
 
     try {
@@ -1610,7 +1634,7 @@ private fun callWorkerSpeech(
     }
 }
 
-private fun callWorkerText(path: String, input: String): String {
+private fun callWorkerText(path: String, input: String, apiKey: String = ""): String {
     val connection = (URL("$WORKER_URL$path").openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"
         connectTimeout = 20000
@@ -1618,6 +1642,7 @@ private fun callWorkerText(path: String, input: String): String {
         doOutput = true
         setRequestProperty("Content-Type", "application/json; charset=UTF-8")
         setRequestProperty("Accept", "application/json")
+        if (apiKey.isNotBlank()) setRequestProperty("x-gemini-api-key", apiKey)
     }
     try {
         val payload = JSONObject()
