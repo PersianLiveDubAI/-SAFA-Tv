@@ -65,6 +65,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import org.json.JSONArray
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -130,6 +133,8 @@ private fun SafaScreen() {
     }
 
     var channels by remember { mutableStateOf<List<TVChannel>>(emptyList()) }
+    var playlistName by remember { mutableStateOf("فهرست ذخیره‌شده") }
+    var playlistsLoaded by remember { mutableStateOf(false) }
     var selectedChannel by remember { mutableStateOf<TVChannel?>(null) }
     var search by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("فهرست پخش خود را از فایل، پوشه یا لینک M3U اضافه کنید") }
@@ -141,8 +146,8 @@ private fun SafaScreen() {
     var showSoundDialog by remember { mutableStateOf(false) }
     var showToolsDialog by remember { mutableStateOf(false) }
     var showGeminiKeyDialog by remember { mutableStateOf(false) }
-    // کلید فقط تا زمان بسته‌شدن برنامه در حافظه می‌ماند و روی دیسک ذخیره نمی‌شود.
-    var geminiApiKey by remember { mutableStateOf("") }
+    // کلید Gemini در حافظه رمزگذاری‌شده Android Keystore ذخیره می‌شود.
+    var geminiApiKey by remember { mutableStateOf(loadSavedGeminiKey(context)) }
     var favoriteChannels by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     var playlistUrl by remember { mutableStateOf("") }
@@ -158,6 +163,43 @@ private fun SafaScreen() {
     var dubVoice by remember { mutableStateOf("Kore") }
     var fullscreen by remember { mutableStateOf(false) }
     var ttsLanguageReady by remember { mutableStateOf(false) }
+    var showTranslatedSubtitle by remember { mutableStateOf(true) }
+    var showOriginalSubtitle by remember { mutableStateOf(false) }
+    var liveOriginalSubtitle by remember { mutableStateOf("") }
+
+    LaunchedEffect(Unit) {
+        val prefs = context.getSharedPreferences("safa_playlist_meta", Context.MODE_PRIVATE)
+        playlistName = prefs.getString("name", "فهرست ذخیره‌شده") ?: "فهرست ذخیره‌شده"
+        val saved = prefs.getString("channels", null)
+        if (!saved.isNullOrBlank()) {
+            try {
+                val array = JSONArray(saved)
+                channels = buildList {
+                    for (i in 0 until array.length()) {
+                        val item = array.optJSONObject(i) ?: continue
+                        val url = item.optString("url")
+                        if (url.isNotBlank()) add(TVChannel(
+                            item.optString("name", url), url,
+                            item.optString("group"), item.optString("logo")
+                        ))
+                    }
+                }
+            } catch (_: Exception) { status = "فهرست ذخیره‌شده قابل خواندن نبود" }
+        }
+        playlistsLoaded = true
+    }
+
+    LaunchedEffect(channels, playlistName, playlistsLoaded) {
+        if (playlistsLoaded) {
+            val array = JSONArray()
+            channels.forEach { channel ->
+                array.put(JSONObject().put("name", channel.name).put("url", channel.url)
+                    .put("group", channel.group).put("logo", channel.logoUrl))
+            }
+            context.getSharedPreferences("safa_playlist_meta", Context.MODE_PRIVATE)
+                .edit().putString("name", playlistName).putString("channels", array.toString()).apply()
+        }
+    }
 
     val currentChannelVolume by rememberUpdatedState(channelVolume)
 
@@ -239,6 +281,8 @@ private fun SafaScreen() {
 
     fun play(channel: TVChannel) {
         audioCapture.clear()
+        liveOriginalSubtitle = ""
+        aiOutput = ""
         selectedChannel = channel
         playerStatus = "در حال اتصال به ${channel.name}"
 
@@ -253,6 +297,7 @@ private fun SafaScreen() {
 
     fun setFullscreen(enabled: Boolean) {
         fullscreen = enabled
+        if (!enabled && selectedChannel != null) showChannelList = true
 
         val activity = context as? Activity
         activity?.requestedOrientation =
@@ -380,6 +425,7 @@ private fun SafaScreen() {
             status = "آدرس باید با http یا https شروع شود"
             return
         }
+        playlistName = runCatching { URL(clean).host }.getOrNull()?.let { "فهرست $it" } ?: "فهرست آنلاین"
         loading = true
         scope.launch {
             val result = withContext(Dispatchers.IO) {
@@ -396,6 +442,7 @@ private fun SafaScreen() {
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
+            playlistName = uri.lastPathSegment?.substringAfterLast(':')?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "فهرست فایل M3U"
             loading = true
             scope.launch {
                 val imported = withContext(Dispatchers.IO) {
@@ -414,6 +461,7 @@ private fun SafaScreen() {
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
         if (uri != null) {
+            playlistName = "پوشه M3U: " + (uri.lastPathSegment?.substringAfterLast('/') ?: "انتخاب‌شده")
             try { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { }
             loading = true
             scope.launch {
@@ -561,6 +609,7 @@ private fun SafaScreen() {
                             callWorkerDub(chunk, dubVoice, geminiApiKey)
                         }
 
+                        if (result.originalText.isNotBlank()) liveOriginalSubtitle = result.originalText
                         if (result.translatedText.isNotBlank()) {
                             aiOutput = result.translatedText
                         }
@@ -678,7 +727,7 @@ private fun SafaScreen() {
                             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                                 Column(Modifier.fillMaxSize().padding(8.dp)) {
                                     Text(
-                                        if (loading) "در حال دریافت کانال‌ها..." else "${visibleChannels.size} کانال",
+                                        if (loading) "در حال دریافت کانال‌ها..." else "${visibleChannels.size} کانال · $playlistName",
                                         color = Blue,
                                         style = MaterialTheme.typography.labelSmall,
                                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 5.dp)
@@ -779,6 +828,18 @@ private fun SafaScreen() {
                                 modifier = Modifier.align(Alignment.TopStart).padding(12.dp)
                                     .background(Color(0xFFE51C35), RoundedCornerShape(20.dp))
                                     .padding(horizontal = 12.dp, vertical = 6.dp))
+                            if (selectedChannel != null && (showTranslatedSubtitle && aiOutput.isNotBlank() || showOriginalSubtitle && liveOriginalSubtitle.isNotBlank())) {
+                                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(18.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    if (showOriginalSubtitle && liveOriginalSubtitle.isNotBlank())
+                                        Text(liveOriginalSubtitle, color = Color.White,
+                                            modifier = Modifier.background(Color(0xB8000000), RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 5.dp))
+                                    if (showTranslatedSubtitle && aiOutput.isNotBlank())
+                                        Text(aiOutput, color = Color(0xFFFFF2A8), fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.background(Color(0xD9000000), RoundedCornerShape(8.dp)).padding(horizontal = 12.dp, vertical = 7.dp))
+                                }
+                            }
                             if (selectedChannel != null) {
                                 Row(Modifier.align(Alignment.TopEnd).padding(8.dp),
                                     horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -805,16 +866,25 @@ private fun SafaScreen() {
         }
 
         if (!fullscreen) {
-            Surface(
-                onClick = { showToolsDialog = true },
-                color = Color(0xCC075B78),
-                shape = RoundedCornerShape(18.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF8AF7FF)),
-                modifier = Modifier.align(Alignment.TopEnd).padding(12.dp)
-                    .shadow(12.dp, RoundedCornerShape(18.dp))
-            ) {
-                Text("☰ ابزارها", color = Color.White, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp))
+            if (!showChannelList) {
+                OutlinedButton(onClick = { showChannelList = true },
+                    modifier = Modifier.align(Alignment.TopStart).padding(12.dp)) {
+                    Text("نمایش فهرست کانال‌ها")
+                }
+            }
+            Row(Modifier.align(Alignment.TopEnd).padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                GeminiAntenna(connected = geminiConnected == true, checking = aiBusy || geminiConnected == null) { checkGemini() }
+                Surface(
+                    onClick = { showToolsDialog = true },
+                    color = Color(0xCC075B78),
+                    shape = RoundedCornerShape(18.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF8AF7FF)),
+                    modifier = Modifier.shadow(12.dp, RoundedCornerShape(18.dp))
+                ) {
+                    Text("☰ ابزارها", color = Color.White, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp))
+                }
             }
         }
 
@@ -828,7 +898,8 @@ private fun SafaScreen() {
                         OutlinedButton(onClick = { folderPicker.launch(null); showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("📁 انتخاب پوشه فایل") }
                         OutlinedButton(onClick = { showPlaylist = true; showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("＋ افزودن لینک M3U") }
                         OutlinedButton(onClick = { showSoundDialog = true; showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("🔊 تنظیمات صدا و دوبله") }
-                        OutlinedButton(onClick = { showAi = true; showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("文 ترجمه و گفتار") }
+                        OutlinedButton(onClick = { showAi = true; showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("文 ترجمه متن و گفتار") }
+                        OutlinedButton(onClick = { liveDubEnabled = true; showTranslatedSubtitle = true; showAi = false; showToolsDialog = false; status = "ترجمه صدای شبکه و زیرنویس و دوبله فارسی فعال شد" }, modifier = Modifier.fillMaxWidth(), enabled = selectedChannel != null) { Text("▶ ترجمه صدای شبکه + زیرنویس و دوبله فارسی") }
                         OutlinedButton(onClick = { showGeminiKeyDialog = true; showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("🔑 افزودن کد Gemini") }
                         Button(onClick = { showToolsDialog = false; checkGemini() }, modifier = Modifier.fillMaxWidth(), enabled = !aiBusy) { Text("آزمایش اتصال Gemini") }
                     }
@@ -852,19 +923,20 @@ private fun SafaScreen() {
                             singleLine = true,
                             visualTransformation = PasswordVisualTransformation()
                         )
-                        Text("کلید فقط در حافظه همین نشست برنامه نگه‌داری می‌شود و پس از بستن برنامه پاک می‌شود. در صورت تنظیم GEMINI_API_KEY روی Worker، این فیلد اختیاری است.",
+                        Text("کلید به‌صورت رمزگذاری‌شده روی همین دستگاه ذخیره می‌شود. اگر کلید روی Worker تنظیم شده باشد، این فیلد اختیاری است.",
                             color = Color(0xFFB9F8FF), style = MaterialTheme.typography.bodySmall)
                     }
                 },
                 confirmButton = {
                     TextButton(onClick = {
+                        saveGeminiKey(context, geminiApiKey)
                         showGeminiKeyDialog = false
                         geminiConnected = null
-                        status = if (geminiApiKey.isBlank()) "کلید اختصاصی پاک شد؛ از کلید Worker استفاده می‌شود" else "کلید Gemini برای این نشست تنظیم شد"
+                        status = if (geminiApiKey.isBlank()) "کلید اختصاصی پاک شد؛ از کلید Worker استفاده می‌شود" else "کلید Gemini به‌صورت امن ذخیره شد"
                     }) { Text("اعمال کلید") }
                 },
                 dismissButton = {
-                    TextButton(onClick = { geminiApiKey = ""; showGeminiKeyDialog = false; status = "کلید اختصاصی پاک شد" }) { Text("پاک کردن") }
+                    TextButton(onClick = { geminiApiKey = ""; saveGeminiKey(context, ""); showGeminiKeyDialog = false; status = "کلید اختصاصی پاک شد" }) { Text("پاک کردن") }
                 }
             )
         }
@@ -898,7 +970,17 @@ private fun SafaScreen() {
                         view.player = null
                     }
                 )
-
+                if ((showTranslatedSubtitle && aiOutput.isNotBlank()) || (showOriginalSubtitle && liveOriginalSubtitle.isNotBlank())) {
+                    Column(Modifier.align(Alignment.BottomCenter).padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        if (showOriginalSubtitle && liveOriginalSubtitle.isNotBlank())
+                            Text(liveOriginalSubtitle, color = Color.White,
+                                modifier = Modifier.background(Color(0xB8000000), RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 5.dp))
+                        if (showTranslatedSubtitle && aiOutput.isNotBlank())
+                            Text(aiOutput, color = Color(0xFFFFF2A8), fontWeight = FontWeight.Bold,
+                                modifier = Modifier.background(Color(0xD9000000), RoundedCornerShape(8.dp)).padding(horizontal = 14.dp, vertical = 8.dp))
+                    }
+                }
                 Row(
                     Modifier
                         .align(Alignment.TopEnd)
@@ -971,6 +1053,10 @@ private fun SafaScreen() {
                             }
                         }
 
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Button(onClick = { liveDubEnabled = true; showTranslatedSubtitle = true; status = "ترجمه و دوبله زنده شبکه فعال شد" }, enabled = selectedChannel != null) { Text("شروع دوبله زنده شبکه") }
+                            OutlinedButton(onClick = { liveDubEnabled = false; voicePlayer.stop(); player.volume = channelVolume; status = "دوبله زنده متوقف شد" }) { Text("توقف") }
+                        }
                         OutlinedTextField(
                             value = aiInput,
                             onValueChange = { aiInput = it },
@@ -1083,7 +1169,14 @@ private fun SafaScreen() {
                         )
 
                         HorizontalDivider()
-
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("نمایش زیرنویس ترجمه فارسی")
+                            Switch(checked = showTranslatedSubtitle, onCheckedChange = { showTranslatedSubtitle = it })
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("نمایش متن گفتار اصلی")
+                            Switch(checked = showOriginalSubtitle, onCheckedChange = { showOriginalSubtitle = it })
+                        }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement =
@@ -1138,6 +1231,8 @@ private fun SafaScreen() {
                 },
                 text = {
                     Column {
+                        OutlinedTextField(value = playlistName, onValueChange = { playlistName = it },
+                            modifier = Modifier.fillMaxWidth(), label = { Text("نام فهرست برای ذخیره") }, singleLine = true)
                         OutlinedTextField(
                             value = playlistUrl,
                             onValueChange = {
@@ -1207,6 +1302,24 @@ private fun NeonBottomTile(icon: String, label: String, glow: Color,
                 style = MaterialTheme.typography.labelSmall, maxLines = 1)
         }
     }
+}
+
+private fun encryptedGeminiPrefs(context: Context): android.content.SharedPreferences {
+    val masterKey = MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
+    return EncryptedSharedPreferences.create(
+        context, "safa_secure_settings", masterKey,
+        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+    )
+}
+
+private fun loadSavedGeminiKey(context: Context): String = try {
+    encryptedGeminiPrefs(context).getString("gemini_api_key", "") ?: ""
+} catch (_: Exception) { "" }
+
+private fun saveGeminiKey(context: Context, key: String) {
+    try { encryptedGeminiPrefs(context).edit().putString("gemini_api_key", key.trim()).apply() }
+    catch (_: Exception) { }
 }
 
 private fun parseM3uText(content: String): List<TVChannel> {
@@ -1313,6 +1426,7 @@ private suspend fun downloadM3u(
 }
 
 private data class LiveDubResult(
+    val originalText: String,
     val translatedText: String,
     val audioBytes: ByteArray,
     val audioMimeType: String
@@ -1389,6 +1503,7 @@ private fun callWorkerDub(
         }
 
         return LiveDubResult(
+            result.optString("original_text"),
             result.optString("translated_text"),
             android.util.Base64.decode(
                 result.optString("audio_base64"),
