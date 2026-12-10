@@ -1909,16 +1909,16 @@ private class CaptureAudioProcessor(
         return inputAudioFormat
     }
 
-    // BaseAudioProcessor در Media3 پردازش ورودی را از onQueueInput می‌گیرد.
-    override fun onQueueInput(inputBuffer: ByteBuffer) {
+    override fun queueInput(inputBuffer: ByteBuffer) {
         val size = inputBuffer.remaining()
         if (size <= 0) return
 
+        // Capture the PCM bytes without changing the playback audio.
         val copy = ByteArray(size)
         inputBuffer.get(copy)
-
         capture.append(copy)
 
+        // Forward the captured bytes to ExoPlayer's audio output.
         val output = replaceOutputBuffer(size)
         output.put(copy)
         output.flip()
