@@ -1,336 +1,15 @@
-const VERSION = "4.8.1";
-
-const TEXT_MODEL = "gemini-3.8-flash";
-const SPEECH_MODEL = "gemini-3.8-flash-tts";
-const IPTV_BASE = "https://iptv-org.github.io/iptv";
-
-const CORS = {
+const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization",
+  "Access-Control-Allow-Headers": "Content-Type, x-goog-api-key",
 };
 
-function json(data, status = 200, extraHeaders = {}) {
+function response(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
-      ...CORS,
-      ...extraHeaders,
+      ...corsHeaders,
       "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": "no-store",
-    },
-  });
-}
-
-class GeminiError extends Error {
-  constructor(message, status = 502, retryAfter = 0) {
-    super(message);
-    this.status = status;
-    this.retryAfter = retryAfter;
-  }
-}
-
-function safeError(error) {
-  return String(error?.message || "خطای نامشخص").slice(0, 700);
-}
-
-function getRetrySeconds(result, message) {
-  const details = result?.error?.details || [];
-  const retry = details.find(x =>
-    x["@type"]?.includes("RetryInfo")
-  );
-
-  if (retry?.retryDelay) {
-    const n = parseFloat(retry.retryDelay);
-    if (Number.isFinite(n)) return Math.max(1, Math.ceil(n));
-  }
-
-  const match = message.match(/retry in\s+([\d.]+)\s*s/i);
-  return match ? Math.max(1, Math.ceil(Number(match[1]))) : 30;
-}
-
-function requireText(value) {
-  if (typeof value !== "string" || !value.trim()) {
-    throw new Error("متنی برای پردازش ارسال نشده است.");
-  }
-  return value.trim();
-}
-
-async function readBody(request) {
-  try {
-    const body = await request.json();
-    if (!body || typeof body !== "object" || Array.isArray(body)) {
-      throw new Error();
-    }
-    return body;
-  } catch {
-    throw new Error("درخواست JSON معتبر نیست.");
-  }
-}
-
-function getText(result) {
-  return (result?.candidates?.[0]?.content?.parts || [])
-    .filter(x => typeof x.text === "string")
-    .map(x => x.text)
-    .join("\n")
-    .trim();
-}
-
-function getAudio(result) {
-  const parts = result?.candidates?.[0]?.content?.parts || [];
-  const part = parts.find(x => x?.inlineData?.data);
-
-  if (!part) {
-    throw new Error("صدای تولیدشده در پاسخ Gemini وجود ندارد.");
-  }
-
-  return {
-    audio_base64: part.inlineData.data,
-    audio_mime_type: part.inlineData.mimeType || "audio/wav",
-  };
-}
-
-async function callGemini(model, payload, key) {
-  if (!key) {
-    throw new GeminiError("کلید API سرور تنظیم نشده است.", 500);
-  }
-
-  const endpoint =
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-
-  let lastMessage = "";
-
-  for (let attempt = 0; attempt < 3; attempt++) {
-    let response;
-
-    try {
-      response = await fetch(endpoint, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": key,
-        },
-        body: JSON.stringify(payload),
-      });
-    } catch (error) {
-      lastMessage = safeError(error);
-
-      if (attempt < 2) {
-        await new Promise(resolve =>
-          setTimeout(resolve, 1000 * (attempt + 1))
-        );
-        continue;
-      }
-
-      throw new GeminiError(
-        "ارتباط با گوگل برقرار نشد: " + lastMessage
-      );
-    }
-
-    const raw = await response.text();
-    let result;
-
-    try {
-      result = JSON.parse(raw);
-    } catch {
-      throw new GeminiError("پاسخ نامعتبر از Gemini دریافت شد.");
-    }
-
-    if (response.ok) return result;
-
-    const message =
-      result?.error?.message || `HTTP ${response.status}`;
-
-    if (response.status === 429) {
-      throw new GeminiError(
-        "سهمیه Gemini تکمیل شده است. " + message,
-        429,
-        getRetrySeconds(result, message)
-      );
-    }
-
-    if ([500, 502, 503, 504].includes(response.status)) {
-      lastMessage = message;
-
-      if (attempt < 2) {
-        await new Promise(resolve =>
-          setTimeout(resolve, 1000 * (attempt + 1))
-        );
-        continue;
-      }
-    } else {
-      throw new GeminiError(message, response.status);
-    }
-  }
-
-  throw new GeminiError(
-    lastMessage || "سرویس Gemini در دسترس نیست."
-  );
-}
-
-async function generateText(text, key) {
-  const result = await callGemini(TEXT_MODEL, {
-    contents: [{
-      role: "user",
-      parts: [{ text: requireText(text) }],
-    }],
-    generationConfig: {
-      temperature: 0.3,
-      maxOutputTokens: 2048,
-    },
-  }, key);
-
-  const output = getText(result);
-
-  if (!output) {
-    throw new Error("پاسخ متنی خالی است.");
-  }
-
-  return output;
-}
-
-async function translateText(text, key) {
-  return generateText(
-    "متن زیر را دقیق و روان به فارسی ترجمه کن. فقط ترجمه را بنویس:\n\n" +
-    requireText(text),
-    key
-  );
-}
-
-async function speechText(text, key, voice = "Kore") {
-  const selectedVoice = ["Kore", "Charon"].includes(voice)
-    ? voice
-    : "Kore";
-
-  const result = await callGemini(SPEECH_MODEL, {
-    contents: [{
-      role: "user",
-      parts: [{ text: requireText(text) }],
-    }],
-    generationConfig: {
-      responseModalities: ["AUDIO"],
-      speechConfig: {
-        voiceConfig: {
-          prebuiltVoiceConfig: {
-            voiceName: selectedVoice,
-          },
-        },
-      },
-    },
-  }, key);
-
-  return getAudio(result);
-}
-
-async function transcribeAudio(audio, mime, key) {
-  if (typeof audio !== "string" || !audio.trim()) {
-    throw new Error("فایل صوتی ارسال نشده است.");
-  }
-
-  if (audio.length > 8000000) {
-    throw new Error("حجم فایل صوتی بیش از حد مجاز است.");
-  }
-
-  const result = await callGemini(TEXT_MODEL, {
-    contents: [{
-      role: "user",
-      parts: [
-        {
-          text: "گفتار فایل صوتی را دقیقاً پیاده‌سازی کن. فقط متن را بنویس.",
-        },
-        {
-          inlineData: {
-            mimeType: mime || "audio/wav",
-            data: audio,
-          },
-        },
-      ],
-    }],
-  }, key);
-
-  const output = getText(result);
-
-  if (!output) {
-    throw new Error("گفتاری تشخیص داده نشد.");
-  }
-
-  return output;
-}
-
-async function translateAudio(audio, mime, key) {
-  if (typeof audio !== "string" || !audio.trim()) {
-    throw new Error("فایل صوتی ارسال نشده است.");
-  }
-
-  if (audio.length > 8000000) {
-    throw new Error("حجم فایل صوتی بیش از حد مجاز است.");
-  }
-
-  const result = await callGemini(TEXT_MODEL, {
-    contents: [{
-      role: "user",
-      parts: [
-        {
-          text:
-            "صدای فایل را تشخیص بده و مستقیماً به فارسی روان ترجمه کن. " +
-            "فقط ترجمه فارسی را بنویس.",
-        },
-        {
-          inlineData: {
-            mimeType: mime || "audio/wav",
-            data: audio,
-          },
-        },
-      ],
-    }],
-    generationConfig: {
-      temperature: 0.2,
-      maxOutputTokens: 2048,
-    },
-  }, key);
-
-  return getText(result);
-}
-
-async function getChannels(url) {
-  const type = url.searchParams.get("type") || "countries";
-  const code = (url.searchParams.get("code") || "fas").toLowerCase();
-
-  if (!["countries", "languages"].includes(type)) {
-    throw new Error("نوع فهرست معتبر نیست.");
-  }
-
-  if (!/^[a-z]{2,3}$/.test(code)) {
-    throw new Error("کد کشور یا زبان معتبر نیست.");
-  }
-
-  const response = await fetch(
-    `${IPTV_BASE}/${type}/${code}.m3u`,
-    {
-      headers: {
-        "User-Agent": `SAFA-TV/${VERSION}`,
-      },
-    }
-  );
-
-  if (!response.ok) {
-    throw new Error(
-      `دریافت شبکه‌ها ناموفق بود: ${response.status}`
-    );
-  }
-
-  const playlist = await response.text();
-
-  if (!playlist.trim().startsWith("#EXTM3U")) {
-    throw new Error("فهرست شبکه معتبر نیست.");
-  }
-
-  return new Response(playlist, {
-    headers: {
-      ...CORS,
-      "Content-Type":
-        "application/vnd.apple.mpegurl; charset=utf-8",
-      "Cache-Control": "public, max-age=300",
     },
   });
 }
@@ -338,153 +17,139 @@ async function getChannels(url) {
 export default {
   async fetch(request, env) {
     if (request.method === "OPTIONS") {
-      return new Response(null, {
-        status: 204,
-        headers: CORS,
-      });
+      return new Response(null, { headers: corsHeaders });
     }
 
     const url = new URL(request.url);
-    const path = url.pathname.replace(/\/+$/, "") || "/";
+    const path = url.pathname;
+
+    if (path === "/" || path === "/health") {
+      return response({
+        status: "online",
+        app: "SAFA TV",
+        version: "1.0",
+      });
+    }
+
+    if (request.method !== "POST") {
+      return response({ error: "Method not allowed" }, 405);
+    }
 
     try {
-      if (request.method === "GET") {
-        if (path === "/" || path === "/health") {
-          return json({
-            name: "SAFA TV Backend",
-            status: "online",
-            version: VERSION,
-            provider: "Google Gemini",
-            models: {
-              text: TEXT_MODEL,
-              speech: SPEECH_MODEL,
-            },
-          });
-        }
-
-        if (path === "/channels") {
-          return await getChannels(url);
-        }
-
-        return json({
-          success: false,
-          error: "مسیر پیدا نشد.",
-        }, 404);
-      }
-
-      if (request.method !== "POST") {
-        return json({
-          success: false,
-          error: "روش درخواست پشتیبانی نمی‌شود.",
-        }, 405);
-      }
-
-      const body = await readBody(request);
-
-      // کلید فقط از Secret سرور خوانده می‌شود.
-      // هیچ کلیدی از اپلیکیشن دریافت یا پذیرفته نمی‌شود.
-      const key = env.GEMINI_API_KEY;
-
-      if (typeof key !== "string" || !key.trim()) {
-        throw new GeminiError(
-          "Secret با نام GEMINI_API_KEY تنظیم نشده است.",
-          500
-        );
-      }
-
-      if (path === "/generate") {
-        return json({
-          success: true,
-          text: await generateText(body.text, key),
-          provider: "gemini",
-          version: VERSION,
-        });
-      }
+      const body = await request.json();
 
       if (path === "/translate") {
-        return json({
-          success: true,
-          translated_text: await translateText(body.text, key),
-          provider: "gemini",
-          version: VERSION,
+        if (!env.OPENAI_API_KEY) {
+          return response({ error: "OpenAI API key is not configured" }, 500);
+        }
+
+        const result = await fetch(
+          "https://api.openai.com/v1/chat/completions",
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${env.OPENAI_API_KEY}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              model: "gpt-4o-mini",
+              messages: [
+                {
+                  role: "user",
+                  content: `Translate this text into Persian. Return only the translation:\n${body.text || ""}`,
+                },
+              ],
+            }),
+          }
+        );
+
+        const data = await result.json();
+        if (!result.ok) return response(data, result.status);
+
+        return response({
+          translation: data.choices?.[0]?.message?.content || "",
         });
       }
 
       if (path === "/speech") {
-        return json({
-          success: true,
-          ...await speechText(body.text, key, body.voice),
-          provider: "gemini",
-          version: VERSION,
+        if (!env.OPENAI_API_KEY) {
+          return response({ error: "OpenAI API key is not configured" }, 500);
+        }
+
+        const result = await fetch(
+          "https://api.openai.com/v1/audio/speech",
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${env.OPENAI_API_KEY}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              model: "tts-1",
+              voice: body.voice || "nova",
+              input: body.text || "",
+            }),
+          }
+        );
+
+        if (!result.ok) {
+          return response({ error: "Speech generation failed" }, result.status);
+        }
+
+        return new Response(result.body, {
+          headers: {
+            ...corsHeaders,
+            "Content-Type": "audio/mpeg",
+          },
         });
       }
 
       if (path === "/transcribe") {
-        return json({
-          success: true,
-          original_text: await transcribeAudio(
-            body.audio_base64,
-            body.mime_type,
-            key
-          ),
-          version: VERSION,
-        });
-      }
-
-      if (path === "/dub") {
-        const translated = await translateAudio(
-          body.audio_base64,
-          body.mime_type,
-          key
-        );
-
-        if (!translated) {
-          throw new Error("ترجمه صوتی خالی است.");
+        if (!env.OPENAI_API_KEY) {
+          return response({ error: "OpenAI API key is not configured" }, 500);
         }
 
-        const audio = await speechText(
-          translated,
-          key,
-          body.voice
+        return response({
+          error: "Transcription requires multipart audio upload.",
+        }, 501);
+      }
+
+      if (path === "/gemini-test") {
+        if (!env.GEMINI_API_KEY) {
+          return response({ error: "Gemini API key is not configured" }, 500);
+        }
+
+        const result = await fetch(
+          "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-goog-api-key": env.GEMINI_API_KEY,
+            },
+            body: JSON.stringify({
+              contents: [
+                {
+                  parts: [{ text: "Reply with: SAFA TV connected" }],
+                },
+              ],
+            }),
+          }
         );
 
-        return json({
-          success: true,
-          original_text: "",
-          translated_text: translated,
-          ...audio,
-          provider: "gemini",
-          version: VERSION,
+        const data = await result.json();
+        if (!result.ok) return response(data, result.status);
+
+        return response({
+          connected: true,
+          message:
+            data.candidates?.[0]?.content?.parts?.[0]?.text || "Connected",
         });
       }
 
-      return json({
-        success: false,
-        error: "مسیر پیدا نشد.",
-      }, 404);
-
+      return response({ error: "Route not found" }, 404);
     } catch (error) {
-      const message = safeError(error);
-
-      const status = error instanceof GeminiError
-        ? error.status
-        : message.includes("JSON معتبر") ? 400
-        : message.includes("حجم فایل صوتی") ? 413
-        : 502;
-
-      const retry = error instanceof GeminiError
-        ? error.retryAfter
-        : 0;
-
-      return json({
-        success: false,
-        error: message,
-        retry_after: retry,
-        version: VERSION,
-      }, status, retry > 0
-        ? { "Retry-After": String(retry) }
-        : {}
-      );
+      return response({ error: error.message || "Internal server error" }, 500);
     }
   },
 };
