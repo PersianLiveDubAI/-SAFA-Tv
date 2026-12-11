@@ -681,7 +681,7 @@ private fun SafaScreen() {
                     delay(1200)
 
                     val chunk =
-                        audioCapture.takeWavIfReady(6) ?: continue
+                        audioCapture.takeWavIfReady(5) ?: continue
 
                     try {
                         status =
@@ -1591,8 +1591,8 @@ private fun callWorkerDub(
     val connection =
         (URL("$WORKER_URL/dub").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
-            connectTimeout = 20000
-            readTimeout = 180000
+            connectTimeout = 10000
+            readTimeout = 110000
             doOutput = true
             setRequestProperty(
                 "Content-Type",
@@ -1727,8 +1727,13 @@ private class PcmCaptureBuffer {
             return null
         }
 
-        val pcm = bytes.toByteArray()
+        val buffered = bytes.toByteArray()
         bytes.reset()
+        val maxChunkBytes = sampleRate * channels * 2 * minSeconds
+        // If a network/model request took longer than one chunk, discard stale
+        // audio and keep the newest window so dubbing does not drift further behind.
+        val start = (buffered.size - maxChunkBytes).coerceAtLeast(0)
+        val pcm = buffered.copyOfRange(start, buffered.size)
 
         pcmToWav(pcm, sampleRate, channels)
     }
@@ -1830,8 +1835,8 @@ private fun callWorkerSpeech(
     val connection =
         (URL("$WORKER_URL/speech").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
-            connectTimeout = 20000
-            readTimeout = 120000
+            connectTimeout = 10000
+            readTimeout = 65000
             doOutput = true
             setRequestProperty(
                 "Content-Type",
@@ -1897,8 +1902,8 @@ private fun callWorkerSpeech(
 private fun callWorkerText(path: String, input: String, apiKey: String = ""): String {
     val connection = (URL("$WORKER_URL$path").openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"
-        connectTimeout = 20000
-        readTimeout = 90000
+        connectTimeout = 8000
+        readTimeout = if (path == "/health") 18000 else 55000
         doOutput = true
         setRequestProperty("Content-Type", "application/json; charset=UTF-8")
         setRequestProperty("Accept", "application/json")
