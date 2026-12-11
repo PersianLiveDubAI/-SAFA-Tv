@@ -1,5 +1,5 @@
 
-const VERSION = "5.5.0";
+const VERSION = "5.7.0";
 const TEXT_MODEL = "gemini-3.8-flash";
 const SPEECH_MODEL = "gemini-3.8-flash-lite-tts";
 
