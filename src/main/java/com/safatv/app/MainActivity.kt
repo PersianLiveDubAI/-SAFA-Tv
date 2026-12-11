@@ -136,6 +136,8 @@ private fun SafaScreen() {
 
     var channels by remember { mutableStateOf<List<TVChannel>>(emptyList()) }
     var playlistName by remember { mutableStateOf("فهرست ذخیره‌شده") }
+    var savedPlaylists by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    var draftPlaylistName by remember { mutableStateOf("") }
     var playlistsLoaded by remember { mutableStateOf(false) }
     var selectedChannel by remember { mutableStateOf<TVChannel?>(null) }
     var search by remember { mutableStateOf("") }
@@ -172,6 +174,7 @@ private fun SafaScreen() {
     // هر افزونه/فهرست M3U در پوشه‌ای مستقل با نام خودش نگهداری می‌شود.
     val playlistRoot = remember { java.io.File(context.filesDir, "safa_m3u") }
     val legacyPlaylistStore = remember { java.io.File(context.filesDir, "safa_playlist_store.json") }
+    val playlistIndexFile = remember { java.io.File(context.filesDir, "safa_playlists_index.json") }
     fun playlistDirectory(name: String): java.io.File {
         val safeName = name.trim().replace(Regex("[^\\p{L}\\p{N}._ -]"), "_")
             .replace(Regex("\\s+"), "_").take(70).ifBlank { "M3U" }
@@ -179,23 +182,50 @@ private fun SafaScreen() {
     }
     LaunchedEffect(Unit) {
         try {
-            val saved = withContext(Dispatchers.IO) {
-                val legacy = if (legacyPlaylistStore.exists()) legacyPlaylistStore.readText(Charsets.UTF_8) else ""
-                if (legacy.isNotBlank()) legacy else {
-                    val defaultFile = java.io.File(playlistDirectory("فهرست ذخیره‌شده"), "channels.json")
-                    if (defaultFile.exists()) defaultFile.readText(Charsets.UTF_8) else ""
+            val loaded = withContext(Dispatchers.IO) {
+                val entries = mutableListOf<Pair<String, String>>()
+                var active = "فهرست ذخیره‌شده"
+                if (playlistIndexFile.exists()) {
+                    val index = JSONObject(playlistIndexFile.readText(Charsets.UTF_8))
+                    active = index.optString("active", active)
+                    val items = index.optJSONArray("items") ?: JSONArray()
+                    for (i in 0 until items.length()) {
+                        val row = items.optJSONObject(i) ?: continue
+                        entries.add(row.optString("name") to row.optString("url"))
+                    }
                 }
+                if (entries.isEmpty()) {
+                    val legacy = if (legacyPlaylistStore.exists()) legacyPlaylistStore.readText(Charsets.UTF_8) else ""
+                    val legacyFile = java.io.File(playlistDirectory("فهرست ذخیره‌شده"), "channels.json")
+                    val old = if (legacy.isNotBlank()) legacy else if (legacyFile.exists()) legacyFile.readText(Charsets.UTF_8) else ""
+                    if (old.isNotBlank()) {
+                        val root = JSONObject(old); active = root.optString("name", active)
+                        entries.add(active to "")
+                    }
+                }
+                if (entries.isEmpty()) {
+                    playlistRoot.listFiles()?.filter { it.isDirectory }?.forEach { dir ->
+                        val file = java.io.File(dir, "channels.json")
+                        if (file.exists()) runCatching { entries.add(JSONObject(file.readText(Charsets.UTF_8)).optString("name", dir.name) to "") }
+                    }
+                }
+                Triple(entries.distinctBy { it.first }, active, entries.firstOrNull { it.first == active }?.first ?: entries.firstOrNull()?.first)
+            }
+            savedPlaylists = loaded.first
+            playlistName = loaded.third ?: loaded.second
+            val activeFile = java.io.File(playlistDirectory(playlistName), "channels.json")
+            val saved = withContext(Dispatchers.IO) {
+                if (activeFile.exists()) activeFile.readText(Charsets.UTF_8)
+                else if (legacyPlaylistStore.exists()) legacyPlaylistStore.readText(Charsets.UTF_8) else ""
             }
             if (saved.isNotBlank()) {
                 val root = JSONObject(saved)
-                playlistName = root.optString("name", "فهرست ذخیره‌شده")
                 val array = root.optJSONArray("channels") ?: JSONArray()
                 channels = buildList {
                     for (i in 0 until array.length()) {
                         val item = array.optJSONObject(i) ?: continue
                         val url = item.optString("url")
-                        if (url.isNotBlank()) add(TVChannel(item.optString("name", url), url,
-                            item.optString("group"), item.optString("logo")))
+                        if (url.isNotBlank()) add(TVChannel(item.optString("name", url), url, item.optString("group"), item.optString("logo")))
                     }
                 }
             }
@@ -203,8 +233,8 @@ private fun SafaScreen() {
         playlistsLoaded = true
     }
 
-    LaunchedEffect(channels, playlistName, playlistsLoaded) {
-        if (playlistsLoaded) {
+    LaunchedEffect(channels, playlistName, playlistsLoaded, loading) {
+        if (playlistsLoaded && !loading) {
             val array = JSONArray()
             channels.forEach { channel ->
                 array.put(JSONObject().put("name", channel.name).put("url", channel.url)
@@ -221,6 +251,14 @@ private fun SafaScreen() {
                     temp.renameTo(playlistFile).also {
                         if (!it) { playlistFile.writeText(json, Charsets.UTF_8); temp.delete() }
                     }
+                    val indexRows = JSONArray()
+                    (savedPlaylists + (playlistName to "")).distinctBy { it.first }.forEach { (name, url) ->
+                        indexRows.put(JSONObject().put("name", name).put("url", url))
+                    }
+                    val indexTmp = java.io.File(context.filesDir, "safa_playlists_index.tmp")
+                    indexTmp.writeText(JSONObject().put("active", playlistName).put("items", indexRows).toString(), Charsets.UTF_8)
+                    val indexFile = java.io.File(context.filesDir, "safa_playlists_index.json")
+                    if (!indexTmp.renameTo(indexFile)) { indexFile.writeText(indexTmp.readText(Charsets.UTF_8), Charsets.UTF_8); indexTmp.delete() }
                 }
             }
         }
@@ -461,17 +499,18 @@ private fun SafaScreen() {
             status = "آدرس باید با http یا https شروع شود"
             return
         }
-        if (playlistName.isBlank() || playlistName == "فهرست ذخیره‌شده") {
-            playlistName = runCatching { URL(clean).host }.getOrNull()?.let { "فهرست $it" } ?: "فهرست آنلاین"
-        }
+        val newName = draftPlaylistName.trim().ifBlank { playlistName.takeIf { it != "فهرست ذخیره‌شده" } ?: (runCatching { URL(clean).host }.getOrNull()?.let { "فهرست $it" } ?: "فهرست آنلاین") }
+        playlistName = newName
+        savedPlaylists = (savedPlaylists.filterNot { it.first == newName } + (newName to clean))
         loading = true
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 try { downloadM3u(clean) } catch (e: Exception) { status = "خطا در دریافت M3U: ${e.message}"; emptyList() }
             }
-            channels = (channels + result).distinctBy { it.url }
+            channels = result.distinctBy { it.url }
+            draftPlaylistName = ""
             loading = false
-            status = if (result.isEmpty()) "فهرست خالی است یا قابل دریافت نیست" else "${result.size} شبکه از لینک M3U اضافه شد"
+            status = if (result.isEmpty()) "فهرست خالی است یا قابل دریافت نیست" else "${result.size} شبکه از فهرست $newName دریافت و ذخیره شد"
             showPlaylist = false
         }
     }
@@ -488,9 +527,10 @@ private fun SafaScreen() {
                         context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { parseM3uText(it.readText()) } ?: emptyList()
                     } catch (_: Exception) { emptyList() }
                 }
-                channels = (channels + imported).distinctBy { it.url }
+                channels = imported.distinctBy { it.url }
+                savedPlaylists = (savedPlaylists.filterNot { it.first == playlistName } + (playlistName to ""))
                 loading = false
-                status = if (imported.isEmpty()) "فایل M3U خالی یا نامعتبر است" else "${imported.size} شبکه از فایل اضافه شد"
+                status = if (imported.isEmpty()) "فایل M3U خالی یا نامعتبر است" else "${imported.size} شبکه در فهرست $playlistName ذخیره شد"
             }
         }
     }
@@ -516,9 +556,10 @@ private fun SafaScreen() {
                             } ?: emptyList()
                     } catch (_: Exception) { emptyList() }
                 }
-                channels = (channels + imported).distinctBy { it.url }
+                channels = imported.distinctBy { it.url }
+                savedPlaylists = (savedPlaylists.filterNot { it.first == playlistName } + (playlistName to ""))
                 loading = false
-                status = if (imported.isEmpty()) "در پوشه فایل M3U معتبری پیدا نشد" else "${imported.size} شبکه از پوشه اضافه شد"
+                status = if (imported.isEmpty()) "در پوشه فایل M3U معتبری پیدا نشد" else "${imported.size} شبکه در فهرست $playlistName ذخیره شد"
             }
         }
     }
@@ -923,6 +964,7 @@ private fun SafaScreen() {
             }
             Row(Modifier.align(Alignment.TopEnd).padding(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                GeminiAntenna(connected = geminiConnected == true, checking = aiBusy, onClick = { checkGemini() })
                 Surface(
                     onClick = { showToolsDialog = true },
                     color = Color(0xCC075B78),
@@ -960,6 +1002,27 @@ private fun SafaScreen() {
                         OutlinedButton(onClick = { showSoundDialog = true; showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("🔊 تنظیم صدای شبکه و صدای دوبله") }
                         OutlinedButton(onClick = { showChannelList = true; showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("📺 نمایش دوباره فهرست شبکه‌ها") }
                         HorizontalDivider()
+                        Text("فهرست‌های ذخیره‌شده", color = Gold, fontWeight = FontWeight.Bold)
+                        savedPlaylists.forEach { (name, sourceUrl) ->
+                            OutlinedButton(onClick = {
+                                scope.launch {
+                                    val file = java.io.File(playlistDirectory(name), "channels.json")
+                                    val raw = withContext(Dispatchers.IO) { if (file.exists()) file.readText(Charsets.UTF_8) else "" }
+                                    if (raw.isNotBlank()) {
+                                        val arr = JSONObject(raw).optJSONArray("channels") ?: JSONArray()
+                                        channels = buildList { for (i in 0 until arr.length()) { val row = arr.optJSONObject(i) ?: continue; val u = row.optString("url"); if (u.isNotBlank()) add(TVChannel(row.optString("name", u), u, row.optString("group"), row.optString("logo"))) } }
+                                        playlistName = name
+                                        status = "فهرست $name بارگذاری شد"
+                                    } else status = "فایل فهرست $name پیدا نشد"
+                                }
+                            }, modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.fillMaxWidth()) {
+                                    Text(if (name == playlistName) "✓ $name" else name)
+                                    if (sourceUrl.isNotBlank()) Text(sourceUrl, color = Crystal.copy(alpha = .72f), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                }
+                            }
+                        }
+                        OutlinedButton(onClick = { draftPlaylistName = ""; playlistUrl = ""; showPlaylist = true; showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("＋ ایجاد فهرست جدید با نام و آدرس") }
                         OutlinedButton(onClick = { m3uFilePicker.launch(arrayOf("*/*")); showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("📄 انتخاب و ذخیره فایل M3U") }
                         OutlinedButton(onClick = { folderPicker.launch(null); showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("📁 افزودن چندین فایل از پوشه M3U") }
                         OutlinedButton(onClick = { showPlaylist = true; showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("＋ افزودن لینک M3U و نام‌گذاری فهرست") }
@@ -1293,8 +1356,8 @@ private fun SafaScreen() {
                 },
                 text = {
                     Column {
-                        OutlinedTextField(value = playlistName, onValueChange = { playlistName = it },
-                            modifier = Modifier.fillMaxWidth(), label = { Text("نام فهرست برای ذخیره") }, singleLine = true)
+                        OutlinedTextField(value = draftPlaylistName, onValueChange = { draftPlaylistName = it },
+                            modifier = Modifier.fillMaxWidth(), label = { Text("نام فهرست (مثلاً ایران، ترکیه، اروپا)") }, singleLine = true)
                         OutlinedTextField(
                             value = playlistUrl,
                             onValueChange = {
@@ -1843,7 +1906,7 @@ private fun callWorkerText(path: String, input: String, apiKey: String = ""): St
 
 @Composable
 private fun GeminiAntenna(connected: Boolean, checking: Boolean, onClick: () -> Unit) {
-    val tint = if (connected) Color(0xFF52F59A) else if (checking) Gold else Blue
+    val tint = if (connected) Color(0xFF52F59A) else if (checking) Gold else Color(0xFFFF5252)
     Surface(onClick = onClick, color = Color(0xAA082D3B), shape = RoundedCornerShape(16.dp),
         border = androidx.compose.foundation.BorderStroke(1.dp, tint),
         modifier = Modifier.size(width = 64.dp, height = 46.dp).shadow(15.dp, RoundedCornerShape(16.dp), ambientColor = tint, spotColor = tint)) {
