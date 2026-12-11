@@ -169,11 +169,23 @@ private fun SafaScreen() {
     var showOriginalSubtitle by remember { mutableStateOf(false) }
     var liveOriginalSubtitle by remember { mutableStateOf("") }
 
-    // فهرست‌های بزرگ M3U در فایل داخلی برنامه ذخیره می‌شوند تا محدودیت حجم SharedPreferences نداشته باشند.
-    val playlistStore = remember { java.io.File(context.filesDir, "safa_playlist_store.json") }
+    // هر افزونه/فهرست M3U در پوشه‌ای مستقل با نام خودش نگهداری می‌شود.
+    val playlistRoot = remember { java.io.File(context.filesDir, "safa_m3u") }
+    val legacyPlaylistStore = remember { java.io.File(context.filesDir, "safa_playlist_store.json") }
+    fun playlistDirectory(name: String): java.io.File {
+        val safeName = name.trim().replace(Regex("[^\\p{L}\\p{N}._ -]"), "_")
+            .replace(Regex("\\s+"), "_").take(70).ifBlank { "M3U" }
+        return java.io.File(playlistRoot, safeName)
+    }
     LaunchedEffect(Unit) {
         try {
-            val saved = withContext(Dispatchers.IO) { if (playlistStore.exists()) playlistStore.readText(Charsets.UTF_8) else "" }
+            val saved = withContext(Dispatchers.IO) {
+                val legacy = if (legacyPlaylistStore.exists()) legacyPlaylistStore.readText(Charsets.UTF_8) else ""
+                if (legacy.isNotBlank()) legacy else {
+                    val defaultFile = java.io.File(playlistDirectory("فهرست ذخیره‌شده"), "channels.json")
+                    if (defaultFile.exists()) defaultFile.readText(Charsets.UTF_8) else ""
+                }
+            }
             if (saved.isNotBlank()) {
                 val root = JSONObject(saved)
                 playlistName = root.optString("name", "فهرست ذخیره‌شده")
@@ -201,9 +213,14 @@ private fun SafaScreen() {
             val json = JSONObject().put("name", playlistName).put("channels", array).toString()
             withContext(Dispatchers.IO) {
                 runCatching {
-                    val temp = java.io.File(context.filesDir, "safa_playlist_store.tmp")
+                    val directory = playlistDirectory(playlistName)
+                    directory.mkdirs()
+                    val playlistFile = java.io.File(directory, "channels.json")
+                    val temp = java.io.File(directory, "channels.tmp")
                     temp.writeText(json, Charsets.UTF_8)
-                    temp.renameTo(playlistStore).also { if (!it) { playlistStore.writeText(json, Charsets.UTF_8); temp.delete() } }
+                    temp.renameTo(playlistFile).also {
+                        if (!it) { playlistFile.writeText(json, Charsets.UTF_8); temp.delete() }
+                    }
                 }
             }
         }
@@ -444,7 +461,9 @@ private fun SafaScreen() {
             status = "آدرس باید با http یا https شروع شود"
             return
         }
-        playlistName = runCatching { URL(clean).host }.getOrNull()?.let { "فهرست $it" } ?: "فهرست آنلاین"
+        if (playlistName.isBlank() || playlistName == "فهرست ذخیره‌شده") {
+            playlistName = runCatching { URL(clean).host }.getOrNull()?.let { "فهرست $it" } ?: "فهرست آنلاین"
+        }
         loading = true
         scope.launch {
             val result = withContext(Dispatchers.IO) {
@@ -738,7 +757,7 @@ private fun SafaScreen() {
                 ) {
                     if (showChannelList) {
                         Card(
-                            Modifier.width(250.dp).fillMaxHeight()
+                            Modifier.width(190.dp).fillMaxHeight()
                                 .border(1.4.dp, Gold, RoundedCornerShape(18.dp))
                                 .shadow(30.dp, RoundedCornerShape(18.dp), ambientColor = Blue, spotColor = Blue),
                             shape = RoundedCornerShape(18.dp),
@@ -751,6 +770,16 @@ private fun SafaScreen() {
                                         color = Blue,
                                         style = MaterialTheme.typography.labelSmall,
                                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 5.dp)
+                                    )
+                                    OutlinedTextField(
+                                        value = search,
+                                        onValueChange = { search = it },
+                                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.labelSmall,
+                                        placeholder = { Text("جستجوی شبکه...", style = MaterialTheme.typography.labelSmall) },
+                                        leadingIcon = { Text("⌕", style = MaterialTheme.typography.titleMedium, color = Blue) },
+                                        shape = RoundedCornerShape(10.dp)
                                     )
                                     LazyColumn(
                                         modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -773,20 +802,20 @@ private fun SafaScreen() {
                                                 )
                                             ) {
                                                 Row(
-                                                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 11.dp),
+                                                    Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 7.dp),
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
                                                     if (channel.logoUrl.isNotBlank()) {
-                                                        AsyncImage(channel.logoUrl, "لوگوی ${channel.name}", Modifier.size(42.dp))
+                                                        AsyncImage(channel.logoUrl, "لوگوی ${channel.name}", Modifier.size(50.dp))
                                                     } else {
-                                                        Box(Modifier.size(42.dp).background(Color(0xFF0D5965), RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
-                                                            Text("📺", style = MaterialTheme.typography.titleLarge)
+                                                        Box(Modifier.size(50.dp).background(Color(0xFF0D5965), RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
+                                                            Text("📺", style = MaterialTheme.typography.headlineSmall)
                                                         }
                                                     }
                                                     Spacer(Modifier.width(8.dp))
                                                     Column(Modifier.weight(1f)) {
                                                         Text(channel.name, color = Color.White, maxLines = 1,
-                                                            style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                                            style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
                                                         if (channel.group.isNotBlank()) Text(channel.group, color = Crystal,
                                                             maxLines = 1, style = MaterialTheme.typography.labelSmall)
                                                     }
