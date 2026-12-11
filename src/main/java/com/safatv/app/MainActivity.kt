@@ -301,9 +301,7 @@ private fun SafaScreen() {
 
     val tts = remember {
         TextToSpeech(context) { result ->
-            if (result == TextToSpeech.SUCCESS) {
-                ttsLanguageReady = true
-            }
+            ttsLanguageReady = result == TextToSpeech.SUCCESS
         }
     }
 
@@ -462,11 +460,16 @@ private fun SafaScreen() {
         }
 
         val result = tts.setLanguage(Locale("fa", "IR"))
-
         if (result == TextToSpeech.LANG_MISSING_DATA ||
             result == TextToSpeech.LANG_NOT_SUPPORTED
         ) {
-            tts.setLanguage(Locale.getDefault())
+            val fallback = tts.setLanguage(Locale.getDefault())
+            if (fallback == TextToSpeech.LANG_MISSING_DATA ||
+                fallback == TextToSpeech.LANG_NOT_SUPPORTED) {
+                ttsLanguageReady = false
+                status = "زبان فارسی در موتور گفتار دستگاه نصب نیست؛ از تولید صدای Gemini استفاده کنید"
+                return
+            }
         }
 
         tts.setSpeechRate(1f)
@@ -914,10 +917,6 @@ private fun SafaScreen() {
                                     Text("برای پخش، یک کانال را از فهرست سمت چپ انتخاب کنید", color = Crystal)
                                 }
                             }
-                            Text("● LIVE", color = Color.White, fontWeight = FontWeight.Bold,
-                                modifier = Modifier.align(Alignment.TopStart).padding(12.dp)
-                                    .background(Color(0xFFE51C35), RoundedCornerShape(20.dp))
-                                    .padding(horizontal = 12.dp, vertical = 6.dp))
                             if (selectedChannel != null && (showTranslatedSubtitle && aiOutput.isNotBlank() || showOriginalSubtitle && liveOriginalSubtitle.isNotBlank())) {
                                 Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(18.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -1002,24 +1001,45 @@ private fun SafaScreen() {
                         OutlinedButton(onClick = { showSoundDialog = true; showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("🔊 تنظیم صدای شبکه و صدای دوبله") }
                         OutlinedButton(onClick = { showChannelList = true; showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("📺 نمایش دوباره فهرست شبکه‌ها") }
                         HorizontalDivider()
+                        Text("ارتباط", color = Gold, fontWeight = FontWeight.Bold)
+                        Text("آیدی تلگرام: @Tnhabrayto", color = Crystal)
+                        HorizontalDivider()
                         Text("فهرست‌های ذخیره‌شده", color = Gold, fontWeight = FontWeight.Bold)
                         savedPlaylists.forEach { (name, sourceUrl) ->
-                            OutlinedButton(onClick = {
-                                scope.launch {
-                                    val file = java.io.File(playlistDirectory(name), "channels.json")
-                                    val raw = withContext(Dispatchers.IO) { if (file.exists()) file.readText(Charsets.UTF_8) else "" }
-                                    if (raw.isNotBlank()) {
-                                        val arr = JSONObject(raw).optJSONArray("channels") ?: JSONArray()
-                                        channels = buildList { for (i in 0 until arr.length()) { val row = arr.optJSONObject(i) ?: continue; val u = row.optString("url"); if (u.isNotBlank()) add(TVChannel(row.optString("name", u), u, row.optString("group"), row.optString("logo"))) } }
-                                        playlistName = name
-                                        status = "فهرست $name بارگذاری شد"
-                                    } else status = "فایل فهرست $name پیدا نشد"
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedButton(onClick = {
+                                    scope.launch {
+                                        val file = java.io.File(playlistDirectory(name), "channels.json")
+                                        val raw = withContext(Dispatchers.IO) { if (file.exists()) file.readText(Charsets.UTF_8) else "" }
+                                        if (raw.isNotBlank()) {
+                                            val arr = JSONObject(raw).optJSONArray("channels") ?: JSONArray()
+                                            channels = buildList { for (i in 0 until arr.length()) { val row = arr.optJSONObject(i) ?: continue; val u = row.optString("url"); if (u.isNotBlank()) add(TVChannel(row.optString("name", u), u, row.optString("group"), row.optString("logo"))) } }
+                                            playlistName = name
+                                            status = "فهرست $name بارگذاری شد"
+                                        } else status = "فایل فهرست $name پیدا نشد"
+                                    }
+                                }, modifier = Modifier.weight(1f)) {
+                                    Column(Modifier.fillMaxWidth()) {
+                                        Text(if (name == playlistName) "✓ $name" else name)
+                                        if (sourceUrl.isNotBlank()) Text(sourceUrl, color = Crystal.copy(alpha = .72f), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                    }
                                 }
-                            }, modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.fillMaxWidth()) {
-                                    Text(if (name == playlistName) "✓ $name" else name)
-                                    if (sourceUrl.isNotBlank()) Text(sourceUrl, color = Crystal.copy(alpha = .72f), style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                                }
+                                TextButton(onClick = {
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) { playlistDirectory(name).deleteRecursively() }
+                                        savedPlaylists = savedPlaylists.filterNot { it.first == name }
+                                        if (playlistName == name) {
+                                            playlistName = "فهرست ذخیره‌شده"
+                                            channels = emptyList()
+                                            selectedChannel = null
+                                            player.stop()
+                                            status = "فهرست $name حذف شد؛ فهرست فعلی خالی شد"
+                                        } else {
+                                            status = "فهرست $name حذف شد"
+                                        }
+                                    }
+                                }) { Text("حذف", color = Color(0xFFFF7777)) }
                             }
                         }
                         OutlinedButton(onClick = { draftPlaylistName = ""; playlistUrl = ""; showPlaylist = true; showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("＋ ایجاد فهرست جدید با نام و آدرس") }
