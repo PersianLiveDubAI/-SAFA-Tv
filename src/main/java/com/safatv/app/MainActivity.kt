@@ -18,6 +18,8 @@ import androidx.compose.foundation.border
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -156,8 +158,8 @@ private fun SafaScreen() {
     var aiBusy by remember { mutableStateOf(false) }
     var geminiConnected by remember { mutableStateOf<Boolean?>(null) }
 
-    var channelVolume by remember { mutableFloatStateOf(1f) }
-    var dubVolume by remember { mutableFloatStateOf(1f) }
+    var channelVolume by remember { mutableFloatStateOf(context.getSharedPreferences("safa_audio", Context.MODE_PRIVATE).getFloat("channel", 1f)) }
+    var dubVolume by remember { mutableFloatStateOf(context.getSharedPreferences("safa_audio", Context.MODE_PRIVATE).getFloat("dub", 1f)) }
     var reduceOriginalDuringDub by remember { mutableStateOf(true) }
     var liveDubEnabled by remember { mutableStateOf(true) }
     var dubVoice by remember { mutableStateOf("Kore") }
@@ -167,25 +169,25 @@ private fun SafaScreen() {
     var showOriginalSubtitle by remember { mutableStateOf(false) }
     var liveOriginalSubtitle by remember { mutableStateOf("") }
 
+    // فهرست‌های بزرگ M3U در فایل داخلی برنامه ذخیره می‌شوند تا محدودیت حجم SharedPreferences نداشته باشند.
+    val playlistStore = remember { java.io.File(context.filesDir, "safa_playlist_store.json") }
     LaunchedEffect(Unit) {
-        val prefs = context.getSharedPreferences("safa_playlist_meta", Context.MODE_PRIVATE)
-        playlistName = prefs.getString("name", "فهرست ذخیره‌شده") ?: "فهرست ذخیره‌شده"
-        val saved = prefs.getString("channels", null)
-        if (!saved.isNullOrBlank()) {
-            try {
-                val array = JSONArray(saved)
+        try {
+            val saved = withContext(Dispatchers.IO) { if (playlistStore.exists()) playlistStore.readText(Charsets.UTF_8) else "" }
+            if (saved.isNotBlank()) {
+                val root = JSONObject(saved)
+                playlistName = root.optString("name", "فهرست ذخیره‌شده")
+                val array = root.optJSONArray("channels") ?: JSONArray()
                 channels = buildList {
                     for (i in 0 until array.length()) {
                         val item = array.optJSONObject(i) ?: continue
                         val url = item.optString("url")
-                        if (url.isNotBlank()) add(TVChannel(
-                            item.optString("name", url), url,
-                            item.optString("group"), item.optString("logo")
-                        ))
+                        if (url.isNotBlank()) add(TVChannel(item.optString("name", url), url,
+                            item.optString("group"), item.optString("logo")))
                     }
                 }
-            } catch (_: Exception) { status = "فهرست ذخیره‌شده قابل خواندن نبود" }
-        }
+            }
+        } catch (_: Exception) { status = "فهرست ذخیره‌شده قابل خواندن نبود" }
         playlistsLoaded = true
     }
 
@@ -196,9 +198,20 @@ private fun SafaScreen() {
                 array.put(JSONObject().put("name", channel.name).put("url", channel.url)
                     .put("group", channel.group).put("logo", channel.logoUrl))
             }
-            context.getSharedPreferences("safa_playlist_meta", Context.MODE_PRIVATE)
-                .edit().putString("name", playlistName).putString("channels", array.toString()).apply()
+            val json = JSONObject().put("name", playlistName).put("channels", array).toString()
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val temp = java.io.File(context.filesDir, "safa_playlist_store.tmp")
+                    temp.writeText(json, Charsets.UTF_8)
+                    temp.renameTo(playlistStore).also { if (!it) { playlistStore.writeText(json, Charsets.UTF_8); temp.delete() } }
+                }
+            }
         }
+    }
+
+    LaunchedEffect(channelVolume, dubVolume) {
+        context.getSharedPreferences("safa_audio", Context.MODE_PRIVATE).edit()
+            .putFloat("channel", channelVolume).putFloat("dub", dubVolume).apply()
     }
 
     val currentChannelVolume by rememberUpdatedState(channelVolume)
@@ -297,7 +310,10 @@ private fun SafaScreen() {
 
     fun setFullscreen(enabled: Boolean) {
         fullscreen = enabled
-        if (!enabled && selectedChannel != null) showChannelList = true
+        if (!enabled && selectedChannel != null) {
+            // پس از خروج از بزرگنمایی، پنل کانال‌ها همیشه دوباره نمایش داده شود.
+            showChannelList = true
+        }
 
         val activity = context as? Activity
         activity?.requestedOrientation =
@@ -312,8 +328,11 @@ private fun SafaScreen() {
                     android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
                     android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
             } else {
-                0
+                android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE
             }
+        if (!enabled && selectedChannel != null) {
+            activity?.window?.decorView?.post { showChannelList = true }
+        }
     }
 
     fun closePlayer() {
@@ -442,7 +461,7 @@ private fun SafaScreen() {
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            playlistName = uri.lastPathSegment?.substringAfterLast(':')?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "فهرست فایل M3U"
+            playlistName = uri.lastPathSegment?.substringAfterLast(':')?.substringAfterLast('/')?.substringBeforeLast('.')?.takeIf { it.isNotBlank() } ?: "فهرست فایل M3U"
             loading = true
             scope.launch {
                 val imported = withContext(Dispatchers.IO) {
@@ -608,6 +627,7 @@ private fun SafaScreen() {
                         val result = withContext(Dispatchers.IO) {
                             callWorkerDub(chunk, dubVoice, geminiApiKey)
                         }
+                        geminiConnected = true
 
                         if (result.originalText.isNotBlank()) liveOriginalSubtitle = result.originalText
                         if (result.translatedText.isNotBlank()) {
@@ -874,7 +894,6 @@ private fun SafaScreen() {
             }
             Row(Modifier.align(Alignment.TopEnd).padding(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                GeminiAntenna(connected = geminiConnected == true, checking = aiBusy || geminiConnected == null) { checkGemini() }
                 Surface(
                     onClick = { showToolsDialog = true },
                     color = Color(0xCC075B78),
@@ -893,15 +912,29 @@ private fun SafaScreen() {
                 onDismissRequest = { showToolsDialog = false },
                 title = { Text("ابزارهای SAFA TV") },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { m3uFilePicker.launch(arrayOf("*/*")); showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("📄 انتخاب فایل M3U") }
-                        OutlinedButton(onClick = { folderPicker.launch(null); showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("📁 انتخاب پوشه فایل") }
-                        OutlinedButton(onClick = { showPlaylist = true; showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("＋ افزودن لینک M3U") }
-                        OutlinedButton(onClick = { showSoundDialog = true; showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("🔊 تنظیمات صدا و دوبله") }
-                        OutlinedButton(onClick = { showAi = true; showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("文 ترجمه متن و گفتار") }
-                        OutlinedButton(onClick = { liveDubEnabled = true; showTranslatedSubtitle = true; showAi = false; showToolsDialog = false; status = "ترجمه صدای شبکه و زیرنویس و دوبله فارسی فعال شد" }, modifier = Modifier.fillMaxWidth(), enabled = selectedChannel != null) { Text("▶ ترجمه صدای شبکه + زیرنویس و دوبله فارسی") }
-                        OutlinedButton(onClick = { showGeminiKeyDialog = true; showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("🔑 افزودن کد Gemini") }
-                        Button(onClick = { showToolsDialog = false; checkGemini() }, modifier = Modifier.fillMaxWidth(), enabled = !aiBusy) { Text("آزمایش اتصال Gemini") }
+                    Column(
+                        modifier = Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp), modifier = Modifier.fillMaxWidth()) {
+                            Box(Modifier.size(13.dp).background(
+                                when { aiBusy -> Gold; geminiConnected == true -> Color(0xFF35D07F); geminiConnected == false -> Color(0xFFFF5252); else -> Color.Gray },
+                                RoundedCornerShape(50)))
+                            Text(when { aiBusy -> "در حال بررسی Gemini…"; geminiConnected == true -> "چراغ سبز · Gemini متصل"; geminiConnected == false -> "چراغ قرمز · اتصال ناموفق"; else -> "چراغ خاکستری · وضعیت نامشخص" }, color = Crystal, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { checkGemini() }, enabled = !aiBusy) { Text("بررسی") }
+                        }
+                        OutlinedButton(onClick = { showGeminiKeyDialog = true; showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("🔑 اتصال Gemini و ذخیره امن کد API") }
+                        OutlinedButton(onClick = { showAi = true; showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("🎙 گفتار، تشخیص گفتار و ترجمه فارسی") }
+                        OutlinedButton(onClick = { showAi = true; showToolsDialog = false; status = "از پنجره ترجمه، ترجمه فارسی و پخش گفتار را انتخاب کنید" }, modifier = Modifier.fillMaxWidth()) { Text("文 ترجمه متن و تبدیل ترجمه به گفتار") }
+                        OutlinedButton(onClick = { liveDubEnabled = true; showTranslatedSubtitle = true; showAi = false; showToolsDialog = false; status = "ترجمه صدای شبکه، زیرنویس و دوبله فارسی فعال شد" }, modifier = Modifier.fillMaxWidth(), enabled = selectedChannel != null) { Text("▶ زیرنویس زنده شبکه + دوبله فارسی") }
+                        OutlinedButton(onClick = { liveDubEnabled = false; voicePlayer.stop(); player.volume = channelVolume; status = "دوبله زنده متوقف شد" }, modifier = Modifier.fillMaxWidth()) { Text("■ توقف دوبله زنده") }
+                        OutlinedButton(onClick = { showSoundDialog = true; showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("🔊 تنظیم صدای شبکه و صدای دوبله") }
+                        OutlinedButton(onClick = { showChannelList = true; showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("📺 نمایش دوباره فهرست شبکه‌ها") }
+                        HorizontalDivider()
+                        OutlinedButton(onClick = { m3uFilePicker.launch(arrayOf("*/*")); showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("📄 انتخاب و ذخیره فایل M3U") }
+                        OutlinedButton(onClick = { folderPicker.launch(null); showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("📁 افزودن چندین فایل از پوشه M3U") }
+                        OutlinedButton(onClick = { showPlaylist = true; showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("＋ افزودن لینک M3U و نام‌گذاری فهرست") }
+                        Text("فهرست کانال‌ها و نام آن پس از خروج از برنامه در حافظه داخلی ذخیره می‌شود.", color = Crystal, style = MaterialTheme.typography.bodySmall)
                     }
                 },
                 confirmButton = { TextButton(onClick = { showToolsDialog = false }) { Text("بستن") } }
