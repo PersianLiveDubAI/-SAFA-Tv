@@ -488,7 +488,7 @@ private fun SafaScreen() {
             try {
                 val answer = withContext(Dispatchers.IO) { callWorkerText("/health", "", geminiApiKey) }
                 geminiConnected = answer.isNotBlank()
-                status = if (geminiConnected == true) "اتصال واقعی Gemini از طریق سرور برقرار است" else "پاسخ آزمایشی Gemini خالی است"
+                status = if (geminiConnected == true) "Gemini، موتور ترجمه و تولید صدای فارسی تأیید شدند؛ تشخیص گفتار هنگام دریافت صدای شبکه آزمایش می‌شود" else "پاسخ آزمایشی Gemini خالی است"
             } catch (e: Exception) {
                 geminiConnected = false
                 status = "اتصال Gemini ناموفق: ${e.message ?: "خطای نامشخص"}"
@@ -1592,7 +1592,7 @@ private fun callWorkerDub(
         (URL("$WORKER_URL/dub").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 10000
-            readTimeout = 110000
+            readTimeout = 160000
             doOutput = true
             setRequestProperty(
                 "Content-Type",
@@ -1903,7 +1903,7 @@ private fun callWorkerText(path: String, input: String, apiKey: String = ""): St
     val connection = (URL("$WORKER_URL$path").openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"
         connectTimeout = 8000
-        readTimeout = if (path == "/health") 18000 else 55000
+        readTimeout = if (path == "/health") 110000 else 55000
         doOutput = true
         setRequestProperty("Content-Type", "application/json; charset=UTF-8")
         setRequestProperty("Accept", "application/json")
