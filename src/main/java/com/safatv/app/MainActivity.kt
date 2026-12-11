@@ -482,17 +482,23 @@ private fun SafaScreen() {
     }
 
     fun checkGemini() {
+        if (aiBusy) return
         aiBusy = true
-        status = "در حال آزمایش اتصال واقعی Gemini..."
+        geminiConnected = null
+        status = "در حال آزمایش تولید متن، ترجمه، تشخیص گفتار و دوبله Gemini..."
         scope.launch {
             try {
-                val answer = withContext(Dispatchers.IO) { callWorkerText("/health", "", geminiApiKey) }
-                geminiConnected = answer.isNotBlank()
-                status = if (geminiConnected == true) "Gemini، موتور ترجمه و تولید صدای فارسی تأیید شدند؛ تشخیص گفتار هنگام دریافت صدای شبکه آزمایش می‌شود" else "پاسخ آزمایشی Gemini خالی است"
+                withContext(Dispatchers.IO) {
+                    callWorkerText("/health", "", geminiApiKey)
+                }
+                geminiConnected = true
+                status = "اتصال موفق؛ هر چهار موتور Gemini با موفقیت آزمایش شدند."
             } catch (e: Exception) {
                 geminiConnected = false
-                status = "اتصال Gemini ناموفق: ${e.message ?: "خطای نامشخص"}"
-            } finally { aiBusy = false }
+                status = "آزمایش Gemini ناموفق: ${e.message ?: "خطای نامشخص"}"
+            } finally {
+                aiBusy = false
+            }
         }
     }
 
@@ -1592,7 +1598,7 @@ private fun callWorkerDub(
         (URL("$WORKER_URL/dub").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 10000
-            readTimeout = 160000
+            readTimeout = 300000
             doOutput = true
             setRequestProperty(
                 "Content-Type",
@@ -1656,7 +1662,7 @@ private fun callWorkerDub(
             ),
             result.optString(
                 "audio_mime_type",
-                "audio/L16;rate=24000"
+                "audio/wav"
             )
         )
     } finally {
@@ -1836,7 +1842,7 @@ private fun callWorkerSpeech(
         (URL("$WORKER_URL/speech").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 10000
-            readTimeout = 65000
+            readTimeout = 90000
             doOutput = true
             setRequestProperty(
                 "Content-Type",
@@ -1903,7 +1909,7 @@ private fun callWorkerText(path: String, input: String, apiKey: String = ""): St
     val connection = (URL("$WORKER_URL$path").openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"
         connectTimeout = 8000
-        readTimeout = if (path == "/health") 110000 else 55000
+        readTimeout = if (path == "/health") 300000 else 55000
         doOutput = true
         setRequestProperty("Content-Type", "application/json; charset=UTF-8")
         setRequestProperty("Accept", "application/json")
@@ -1922,6 +1928,16 @@ private fun callWorkerText(path: String, input: String, apiKey: String = ""): St
             val retry = result.optInt("retry_after", 0)
             val message = result.optString("error", "درخواست Gemini ناموفق بود (HTTP $code)")
             throw WorkerHttpException(if (retry > 0) "$message · تلاش دوباره پس از $retry ثانیه" else message, retry)
+        }
+        if (path == "/health") {
+            val engines = result.optJSONObject("engines")
+                ?: throw IllegalStateException("گزارش آزمایش موتورهای هوش مصنوعی در پاسخ سرور وجود ندارد")
+            val required = listOf("text_generation", "translation", "speech_recognition", "speech_synthesis")
+            val failed = required.filter { !engines.optJSONObject(it).let { engine -> engine?.optBoolean("success", false) == true } }
+            if (failed.isNotEmpty()) {
+                val names = failed.joinToString("، ")
+                throw IllegalStateException("آزمایش این موتورها ناموفق بود: $names")
+            }
         }
         val answer = result.optString("text").ifBlank { result.optString("translated_text") }
         if (answer.isBlank() && path != "/health") throw IllegalStateException("پاسخ متنی Gemini خالی است")
