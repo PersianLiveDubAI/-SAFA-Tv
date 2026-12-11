@@ -168,7 +168,7 @@ private fun SafaScreen() {
     var fullscreen by remember { mutableStateOf(false) }
     var ttsLanguageReady by remember { mutableStateOf(false) }
     var showTranslatedSubtitle by remember { mutableStateOf(true) }
-    var showOriginalSubtitle by remember { mutableStateOf(false) }
+    var showOriginalSubtitle by remember { mutableStateOf(true) }
     var liveOriginalSubtitle by remember { mutableStateOf("") }
 
     // هر افزونه/فهرست M3U در پوشه‌ای مستقل با نام خودش نگهداری می‌شود.
@@ -690,23 +690,33 @@ private fun SafaScreen() {
                         audioCapture.takeWavIfReady(5) ?: continue
 
                     try {
-                        status =
-                            "در حال ترجمه و دوبله فارسی: ${active.name}"
+                        // مرحله ۱: صدای شبکه به متن اصلی تبدیل می‌شود.
+                        status = "مرحله ۱/۳ · تبدیل صدای ${active.name} به زیرنویس"
+                        val originalText = withContext(Dispatchers.IO) {
+                            callWorkerTranscribe(chunk, geminiApiKey)
+                        }
+                        if (originalText.isBlank()) continue
+                        liveOriginalSubtitle = originalText
 
-                        val result = withContext(Dispatchers.IO) {
-                            callWorkerDub(chunk, dubVoice, geminiApiKey)
+                        // مرحله ۲: پس از نمایش زیرنویس اصلی، ترجمه فارسی انجام می‌شود.
+                        status = "مرحله ۲/۳ · ترجمه زیرنویس به فارسی"
+                        val translatedText = withContext(Dispatchers.IO) {
+                            callWorkerText("/translate", originalText, geminiApiKey)
+                        }
+                        if (translatedText.isBlank()) continue
+                        aiOutput = translatedText
+
+                        // مرحله ۳: فقط متن ترجمه‌شده به موتور گفتار فرستاده می‌شود.
+                        status = "مرحله ۳/۳ · ساخت صدای دوبله فارسی"
+                        val dubbedAudio = withContext(Dispatchers.IO) {
+                            callWorkerSpeech(translatedText, dubVoice, geminiApiKey)
                         }
                         geminiConnected = true
 
-                        if (result.originalText.isNotBlank()) liveOriginalSubtitle = result.originalText
-                        if (result.translatedText.isNotBlank()) {
-                            aiOutput = result.translatedText
-                        }
-
-                        if (result.audioBytes.isNotEmpty()) {
+                        if (dubbedAudio.isNotEmpty()) {
                             val playable = ensureWav(
-                                result.audioBytes,
-                                result.audioMimeType
+                                dubbedAudio,
+                                "audio/L16;rate=24000"
                             )
 
                             val file = java.io.File(
@@ -1002,7 +1012,7 @@ private fun SafaScreen() {
                         OutlinedButton(onClick = { showGeminiKeyDialog = true; showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("🔑 اتصال Gemini و ذخیره امن کد API") }
                         OutlinedButton(onClick = { showAi = true; showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("🎙 گفتار، تشخیص گفتار و ترجمه فارسی") }
                         OutlinedButton(onClick = { showAi = true; showToolsDialog = false; status = "از پنجره ترجمه، ترجمه فارسی و پخش گفتار را انتخاب کنید" }, modifier = Modifier.fillMaxWidth()) { Text("文 ترجمه متن و تبدیل ترجمه به گفتار") }
-                        OutlinedButton(onClick = { liveDubEnabled = true; showTranslatedSubtitle = true; showAi = false; showToolsDialog = false; status = "ترجمه صدای شبکه، زیرنویس و دوبله فارسی فعال شد" }, modifier = Modifier.fillMaxWidth(), enabled = selectedChannel != null) { Text("▶ زیرنویس زنده شبکه + دوبله فارسی") }
+                        OutlinedButton(onClick = { liveDubEnabled = true; showTranslatedSubtitle = true; showOriginalSubtitle = true; showAi = false; showToolsDialog = false; status = "ترجمه صدای شبکه، زیرنویس و دوبله فارسی فعال شد" }, modifier = Modifier.fillMaxWidth(), enabled = selectedChannel != null) { Text("▶ زیرنویس زنده شبکه + دوبله فارسی") }
                         OutlinedButton(onClick = { liveDubEnabled = false; voicePlayer.stop(); player.volume = channelVolume; status = "دوبله زنده متوقف شد" }, modifier = Modifier.fillMaxWidth()) { Text("■ توقف دوبله زنده") }
                         OutlinedButton(onClick = { showSoundDialog = true; showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("🔊 تنظیم صدای شبکه و صدای دوبله") }
                         OutlinedButton(onClick = { showChannelList = true; showToolsDialog = false }, modifier = Modifier.fillMaxWidth()) { Text("📺 نمایش دوباره فهرست شبکه‌ها") }
@@ -1205,7 +1215,7 @@ private fun SafaScreen() {
                         }
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Button(onClick = { liveDubEnabled = true; showTranslatedSubtitle = true; status = "ترجمه و دوبله زنده شبکه فعال شد" }, enabled = selectedChannel != null) { Text("شروع دوبله زنده شبکه") }
+                            Button(onClick = { liveDubEnabled = true; showTranslatedSubtitle = true; showOriginalSubtitle = true; status = "ترجمه و دوبله زنده شبکه فعال شد" }, enabled = selectedChannel != null) { Text("شروع دوبله زنده شبکه") }
                             OutlinedButton(onClick = { liveDubEnabled = false; voicePlayer.stop(); player.volume = channelVolume; status = "دوبله زنده متوقف شد" }) { Text("توقف") }
                         }
                         OutlinedTextField(
@@ -1576,100 +1586,6 @@ private suspend fun downloadM3u(
     }
 }
 
-private data class LiveDubResult(
-    val originalText: String,
-    val translatedText: String,
-    val audioBytes: ByteArray,
-    val audioMimeType: String
-)
-
-private class WorkerHttpException(
-    message: String,
-    val retryAfterSeconds: Int = 0
-) : Exception(message)
-
-private fun callWorkerDub(
-    wavBytes: ByteArray,
-    voice: String,
-    apiKey: String = ""
-): LiveDubResult {
-
-    val connection =
-        (URL("$WORKER_URL/dub").openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 10000
-            readTimeout = 300000
-            doOutput = true
-            setRequestProperty(
-                "Content-Type",
-                "application/json; charset=UTF-8"
-            )
-            if (apiKey.isNotBlank()) setRequestProperty("x-gemini-api-key", apiKey)
-        }
-
-    try {
-        val body = JSONObject()
-            .put(
-                "audio_base64",
-                android.util.Base64.encodeToString(
-                    wavBytes,
-                    android.util.Base64.NO_WRAP
-                )
-            )
-            .put("mime_type", "audio/wav")
-            .put("voice", voice)
-
-        connection.outputStream.use {
-            it.write(body.toString().toByteArray(Charsets.UTF_8))
-        }
-
-        val code = connection.responseCode
-
-        val stream =
-            if (code in 200..299) {
-                connection.inputStream
-            } else {
-                connection.errorStream
-            }
-
-        val raw = stream
-            ?.bufferedReader(Charsets.UTF_8)
-            ?.use { it.readText() }
-            ?: throw IllegalStateException(
-                "پاسخ سرور دوبله خالی است"
-            )
-
-        val result = JSONObject(raw)
-
-        if (code !in 200..299 ||
-            !result.optBoolean("success")
-        ) {
-            throw WorkerHttpException(
-                result.optString(
-                    "error",
-                    "دوبله ناموفق بود"
-                ),
-                result.optInt("retry_after", 0)
-            )
-        }
-
-        return LiveDubResult(
-            result.optString("original_text"),
-            result.optString("translated_text"),
-            android.util.Base64.decode(
-                result.optString("audio_base64"),
-                android.util.Base64.DEFAULT
-            ),
-            result.optString(
-                "audio_mime_type",
-                "audio/wav"
-            )
-        )
-    } finally {
-        connection.disconnect()
-    }
-}
-
 private class PcmCaptureBuffer {
     private val lock = Any()
     private val bytes = ByteArrayOutputStream()
@@ -1832,6 +1748,62 @@ private fun ensureWav(
     return pcmToWav(audio, rate, 1)
 }
 
+private class WorkerHttpException(
+    message: String,
+    val retryAfterSeconds: Int = 0
+) : Exception(message)
+
+private fun callWorkerTranscribe(
+    wavBytes: ByteArray,
+    apiKey: String = ""
+): String {
+    require(wavBytes.isNotEmpty()) { "صدای شبکه برای تشخیص گفتار خالی است" }
+
+    val connection = (URL("$WORKER_URL/transcribe").openConnection() as HttpURLConnection).apply {
+        requestMethod = "POST"
+        connectTimeout = 10000
+        readTimeout = 120000
+        doOutput = true
+        setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+        setRequestProperty("Accept", "application/json")
+        if (apiKey.isNotBlank()) setRequestProperty("x-gemini-api-key", apiKey)
+    }
+
+    try {
+        val payload = JSONObject()
+            .put("audio_base64", android.util.Base64.encodeToString(wavBytes, android.util.Base64.NO_WRAP))
+            .put("mime_type", "audio/wav")
+
+        connection.outputStream.use {
+            it.write(payload.toString().toByteArray(Charsets.UTF_8))
+        }
+
+        val code = connection.responseCode
+        val raw = (if (code in 200..299) connection.inputStream else connection.errorStream)
+            ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+            ?: throw WorkerHttpException("پاسخ خالی از موتور تشخیص گفتار (HTTP $code)")
+
+        val result = try {
+            JSONObject(raw)
+        } catch (_: Exception) {
+            throw WorkerHttpException("پاسخ نامعتبر از موتور تشخیص گفتار (HTTP $code)")
+        }
+
+        if (code !in 200..299 || !result.optBoolean("success", false)) {
+            throw WorkerHttpException(
+                result.optString("error", "تشخیص گفتار ناموفق بود (HTTP $code)"),
+                result.optInt("retry_after", 0)
+            )
+        }
+
+        return result.optString("original_text").trim().ifBlank {
+            throw WorkerHttpException("موتور تشخیص گفتار متن قابل استفاده‌ای برنگرداند")
+        }
+    } finally {
+        connection.disconnect()
+    }
+}
+
 private fun callWorkerSpeech(
     input: String,
     voice: String = "Kore",
@@ -1842,7 +1814,7 @@ private fun callWorkerSpeech(
         (URL("$WORKER_URL/speech").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 10000
-            readTimeout = 90000
+            readTimeout = 150000
             doOutput = true
             setRequestProperty(
                 "Content-Type",
@@ -1882,11 +1854,9 @@ private fun callWorkerSpeech(
             code !in 200..299 ||
             !result.optBoolean("success")
         ) {
-            throw IllegalStateException(
-                result.optString(
-                    "error",
-                    "تولید صدا ناموفق بود"
-                )
+            throw WorkerHttpException(
+                result.optString("error", "تولید صدا ناموفق بود"),
+                result.optInt("retry_after", 0)
             )
         }
 
@@ -1909,7 +1879,7 @@ private fun callWorkerText(path: String, input: String, apiKey: String = ""): St
     val connection = (URL("$WORKER_URL$path").openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"
         connectTimeout = 8000
-        readTimeout = if (path == "/health") 300000 else 55000
+        readTimeout = if (path == "/health") 300000 else 120000
         doOutput = true
         setRequestProperty("Content-Type", "application/json; charset=UTF-8")
         setRequestProperty("Accept", "application/json")
